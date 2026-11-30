@@ -264,8 +264,11 @@ namespace Empower2Asm.Core.Exporting
             "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
         };
 
-        // On one line, whatever the messages hold: one log line per Injection or Project.
-        private static string Describe(Exception e) =>
+        /// <summary>
+        /// Why something failed, on one log line whatever the messages hold: the message, and the inner exception's type
+        /// and message, which often hold the cause (a file another process uses, for one).
+        /// </summary>
+        public static string Describe(Exception e) =>
             OneLine(e.InnerException == null ? e.Message : $"{e.Message} ({e.InnerException.GetType().Name}: {e.InnerException.Message})");
 
         /// <summary>
