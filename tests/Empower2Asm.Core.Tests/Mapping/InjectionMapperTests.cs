@@ -647,10 +647,12 @@ namespace Empower2Asm.Core.Tests.Mapping
             AsmSchema.AssertValid(AsmJson.Serialize(InjectionMapper.Map(Recorded(1783))));
         }
 
-        [Fact]
-        public void A_recorded_Injection_processed_twice_at_a_dilution_maps_to_a_valid_document()
+        [Theory]
+        [InlineData(1751)] // a 2D Channel processed twice, at a dilution
+        [InlineData(4194)] // 2D Channels extracted from PDA spectra, processed several times, some Results superseded
+        public void A_recorded_reprocessed_Injection_maps_to_a_valid_document(int injectionId)
         {
-            AsmSchema.AssertValid(AsmJson.Serialize(InjectionMapper.Map(Recorded(1751))));
+            AsmSchema.AssertValid(AsmJson.Serialize(InjectionMapper.Map(Recorded(injectionId))));
         }
 
         [Theory]

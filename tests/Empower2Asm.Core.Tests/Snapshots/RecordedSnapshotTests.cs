@@ -14,7 +14,9 @@ namespace Empower2Asm.Core.Tests.Snapshots
     /// 2763: three 2D Channels and no Result, 0-0.5 min;
     /// 1783: six 2D Channels and a calibrated Result, 0-0.5 min;
     /// 1751: the same six Channels and calibration, at a dilution of 1.91, its RI Channel processed twice (the second
-    /// time integrated by hand), 0-0.5 min.
+    /// time integrated by hand), 0-0.5 min;
+    /// 4194: PDA spectra and two 2D Channels extracted from them, each processed several times with some Results
+    /// superseded, at a dilution of 29.62 and partly integrated by hand, 0-0.05 min.
     /// </summary>
     public class RecordedSnapshotTests
     {
@@ -27,16 +29,16 @@ namespace Empower2Asm.Core.Tests.Snapshots
         [Fact]
         public void The_recorded_Injections_are_found_like_in_Empower()
         {
-            var all = Source.FindInjections("Fixtures", new InjectionQuery.Injections(new[] { 1751, 1783, 2443, 2763 }));
+            var all = Source.FindInjections("Fixtures", new InjectionQuery.Injections(new[] { 1751, 1783, 2443, 2763, 4194 }));
 
-            Assert.Equal(4, all.Count);
+            Assert.Equal(5, all.Count);
             Assert.Equal(new[] { 2443 }, Source.FindInjections("Fixtures", new InjectionQuery.SampleSet(2343)).Select(k => k.InjectionId));
         }
 
         [Fact]
         public void A_2D_trace_is_in_minutes_and_in_the_detector_units()
         {
-            foreach (var channel in new[] { 1751, 1783, 2443, 2763 }.SelectMany(id => Load(id).Channels).Where(c => c.Trace != null))
+            foreach (var channel in new[] { 1751, 1783, 2443, 2763, 4194 }.SelectMany(id => Load(id).Channels).Where(c => c.Trace != null))
             {
                 Assert.Equal("min", channel.Trace!.TimeUnit);
                 Assert.Equal(channel.DetectorUnits, channel.Trace.ValueUnit);
@@ -189,6 +191,16 @@ namespace Empower2Asm.Core.Tests.Snapshots
             Assert.Equal(new[] { 2265, 2284 }, results.Select(r => r.ResultId));
             Assert.All(results, r => Assert.Equal(1752, r.ChannelId));
             Assert.All(results, r => Assert.Equal("No", r.OtherFields["ResultSuperseded"]));
+        }
+
+        [Fact]
+        public void A_superseded_Result_is_kept_and_marked()
+        {
+            var results = Load(4194).Results.Where(r => r.ChannelId is 4911 or 4913).ToList();
+            bool Superseded(Result r) => r.OtherFields["ResultSuperseded"] == "Yes";
+
+            Assert.Equal(new[] { 5503, 5504, 5600, 5871, 5873 }, results.Where(Superseded).Select(r => r.ResultId));
+            Assert.Equal(new[] { 4912, 4914, 5872, 5874 }, results.Where(r => !Superseded(r)).Select(r => r.ResultId));
         }
 
         [Fact]
