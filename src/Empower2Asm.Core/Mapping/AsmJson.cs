@@ -58,6 +58,7 @@ namespace Empower2Asm.Core.Mapping
         {
             var options = new JsonSerializerOptions(Options);
             options.Converters.Insert(0, new CutDatacubeData());
+            options.Converters.Insert(0, new DecimalChromatogramData(CutDatacubeData.KeptValues));
             return options;
         }
 
@@ -133,6 +134,9 @@ namespace Empower2Asm.Core.Mapping
                 options.Converters.Add(converter);
             }
 
+            // Ahead of every converter the packages registered, wherever they put theirs: STJ takes the first converter
+            // for a type.
+            options.Converters.Insert(0, new DecimalChromatogramData());
             return options;
         }
 

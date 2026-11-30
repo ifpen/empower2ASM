@@ -6,7 +6,6 @@ using System.Reflection;
 using Empower2Asm.Core.Sites;
 using Empower2Asm.Core.Source;
 using IFPEN.AllotropeConverters.AllotropeModels.Commons.Model;
-using IFPEN.AllotropeConverters.AllotropeModels.Hplc.Client;
 using IFPEN.AllotropeConverters.AllotropeModels.Hplc.Model;
 
 namespace Empower2Asm.Core.Mapping
@@ -104,20 +103,20 @@ namespace Empower2Asm.Core.Mapping
             var traces = auxiliary.Select(c => MapAuxiliaryChannel(injection.Key, c)).ToList();
             var document = new LiquidChromatographyDocument(
                 analyst: string.IsNullOrWhiteSpace(injection.AcquiredBy) ? Unknown : injection.AcquiredBy!,
-                measurementAggregateDocument: new MeasurementAggregateDocument(
+                measurementAggregateDocument: new HplcMeasurementAggregateDocument(
                     measurementDocument: measurements,
-                    diagnosticTraceAggregateDocument: Optional(traces.Count == 0
+                    diagnosticTraceAggregateDocument: traces.Count == 0
                         ? null
-                        : new DiagnosticTraceAggregateDocument(diagnosticTraceDocument: traces))));
+                        : new DiagnosticTraceAggregateDocument(diagnosticTraceDocument: traces)));
 
             return new AsmDocument(
                 new LiquidChromatographySimpleModel(
                     liquidChromatographyAggregateDocument: new LiquidChromatographyAggregateDocument(
                         liquidChromatographyDocument: new List<LiquidChromatographyDocument> { document },
                         dataSystemDocument: MapDataSystem(injection),
-                        deviceSystemDocument: Optional(Field(injection.OtherFields, "SystemName") is string system
-                            ? new DeviceSystemDocument(deviceIdentifier: system)
-                            : null)),
+                        deviceSystemDocument: Field(injection.OtherFields, "SystemName") is string system
+                            ? new HplcDeviceSystemDocument(deviceIdentifier: system)
+                            : null),
                     asmManifest: LiquidChromatographySimpleModel.AsmManifestEnum
                         .HttpPurlAllotropeOrgManifestsLiquidChromatographyREC202609LiquidChromatographyManifest),
                 spectra);
@@ -138,11 +137,11 @@ namespace Empower2Asm.Core.Mapping
 
         // A PDA Channel's Measurement holds its spectra, put aside in spectra to be written in their placeholder's place;
         // any other Detector Channel's holds its chromatogram.
-        private static LiquidChromatographyMeasurementDocument MapChannel(
+        private static HplcMeasurementDocument MapChannel(
             Injection injection, SampleInformation sample, Channel channel, ICollection<StreamedSpectra> spectra, Action<string>? warn)
         {
             string unit;
-            AsmDatacube? chromatogram = null;
+            ChromatogramDataCube? chromatogram = null;
             AsmDatacube? spectraCube = null;
             if (IsPda(channel))
             {
@@ -163,25 +162,25 @@ namespace Empower2Asm.Core.Mapping
                 unit = trace.ValueUnit;
             }
 
-            return new LiquidChromatographyMeasurementDocument(
-                deviceControlAggregateDocument: new DeviceControlAggregateDocument(
-                    deviceControlDocument: new List<DeviceControlDocument> { MapDetector(injection.Key, channel, unit) }),
+            return new HplcMeasurementDocument(
+                deviceControlAggregateDocument: new ChromatographyDeviceControlAggregateDocument(
+                    deviceControlDocument: new List<ChromatographyDeviceControlDocument> { MapDetector(injection.Key, channel, unit) }),
                 sampleDocument: MapSample(injection, sample),
                 // Required by the schema, but every field in it is optional: empty when Empower records no column.
-                chromatographyColumnDocument: new ChromatographyColumnDocument(
-                    writtenName: Optional(Text(injection.Column?.Name)),
-                    chromatographyColumnSerialNumber: Optional(Text(injection.Column?.SerialNumber))),
+                chromatographyColumnDocument: new HplcChromatographyColumnDocument(
+                    writtenName: Text(injection.Column?.Name),
+                    chromatographyColumnSerialNumber: Text(injection.Column?.SerialNumber)),
                 measurementIdentifier: MeasurementIdentifier(injection.Key, channel),
-                processedDataAggregateDocument: Optional(ResultMapper.Map(
+                processedDataAggregateDocument: ResultMapper.Map(
                     injection,
                     sample,
                     channel,
                     MeasurementIdentifier(injection.Key, channel),
                     injection.Results.Where(r => r.ChannelId == channel.ChannelId),
-                    warn)),
+                    warn),
                 injectionDocument: MapInjection(injection),
-                chromatogramDataCube: Optional(chromatogram),
-                threeDimensionalUltravioletSpectrumDataCube: Optional(spectraCube));
+                chromatogramDataCube: chromatogram,
+                threeDimensionalUltravioletSpectrumDataCube: spectraCube);
         }
 
         private static DataSystemDocument MapDataSystem(Injection injection)
@@ -196,7 +195,7 @@ namespace Empower2Asm.Core.Mapping
                 dataSystemInstanceIdentifier: Text(injection.Key.Database) ?? Unknown,
                 databasePrimaryKey: injection.Key.InjectionId.ToString(CultureInfo.InvariantCulture),
                 softwareName: "Empower",
-                softwareVersion: Optional(SoftwareVersion(injection)),
+                softwareVersion: SoftwareVersion(injection),
                 aSMConverterName: "Empower2Asm",
                 aSMConverterVersion: version);
         }
@@ -218,37 +217,35 @@ namespace Empower2Asm.Core.Mapping
         private static string? Field(IReadOnlyDictionary<string, string> fields, string name) =>
             fields.TryGetValue(name, out var value) ? Text(value) : null;
 
-        private static SampleDocument MapSample(Injection injection, SampleInformation sample)
+        private static HplcSampleDocument MapSample(Injection injection, SampleInformation sample)
         {
-            return new SampleDocument(
+            return new HplcSampleDocument(
                 sampleIdentifier: sample.SampleIdentifier,
-                writtenName: Optional(Given(sample.WrittenName)),
-                batchIdentifier: Optional(Given(sample.BatchIdentifier)),
-                sampleRoleType: SampleRole(injection) is SampleDocument.SampleRoleTypeEnum role
-                    ? new Option<SampleDocument.SampleRoleTypeEnum?>(role)
-                    : default,
-                locationIdentifier: Optional(string.IsNullOrWhiteSpace(injection.Vial) ? null : injection.Vial));
+                writtenName: Given(sample.WrittenName),
+                batchIdentifier: Given(sample.BatchIdentifier),
+                sampleRoleType: SampleRole(injection),
+                locationIdentifier: string.IsNullOrWhiteSpace(injection.Vial) ? null : injection.Vial);
         }
 
         // Empower marks a blank with its Blank field, whatever its sample type. Sample types without an ASM role
         // (e.g. RF Internal Standard) leave the role out.
-        private static SampleDocument.SampleRoleTypeEnum? SampleRole(Injection injection)
+        private static HplcSampleDocument.SampleRoleTypeEnum? SampleRole(Injection injection)
         {
             if (injection.OtherFields.TryGetValue("Blank", out var blank) && blank.Trim().Equals("Yes", StringComparison.OrdinalIgnoreCase))
             {
-                return SampleDocument.SampleRoleTypeEnum.BlankRole;
+                return HplcSampleDocument.SampleRoleTypeEnum.BlankRole;
             }
 
             return injection.SampleType?.Trim() switch
             {
-                "Unknown" => SampleDocument.SampleRoleTypeEnum.UnknownSampleRole,
-                "Standard" => SampleDocument.SampleRoleTypeEnum.StandardSampleRole,
-                "Control" => SampleDocument.SampleRoleTypeEnum.ControlSampleRole,
+                "Unknown" => HplcSampleDocument.SampleRoleTypeEnum.UnknownSampleRole,
+                "Standard" => HplcSampleDocument.SampleRoleTypeEnum.StandardSampleRole,
+                "Control" => HplcSampleDocument.SampleRoleTypeEnum.ControlSampleRole,
                 _ => null,
             };
         }
 
-        private static DeviceControlDocument MapDetector(InjectionKey key, Channel channel, string unit)
+        private static ChromatographyDeviceControlDocument MapDetector(InjectionKey key, Channel channel, string unit)
         {
             var concept = AsmUnits.Signal(unit, key).Concept;
             // A PDA Channel records every wavelength: it has no wavelength or bandwidth of its own.
@@ -263,17 +260,17 @@ namespace Empower2Asm.Core.Mapping
                     $"{sampling.Value.ToString(CultureInfo.InvariantCulture)} {sampling.Unit}, which is not a positive number.");
             }
 
-            return new DeviceControlDocument(
+            return new ChromatographyDeviceControlDocument(
                 // Allotrope's name for an ELSD (AFE_0002277), the only place the document says what an intensity in RLU is.
                 deviceType: AsmUnits.IsLightScattering(unit) ? "evaporative light scattering detector" : "detector",
                 // A voltage or an intensity says nothing of what was detected: an analog input can carry any detector,
                 // and RLU serve several kinds of detector.
-                detectionType: Optional(concept is "voltage" or "intensity" ? null : concept),
-                detectorSamplingRateSetting: Optional(channel.SamplingRate is Quantity rate
+                detectionType: concept is "voltage" or "intensity" ? null : concept,
+                detectorSamplingRateSetting: channel.SamplingRate is Quantity rate
                     ? new HertzQuantityValue(rate.Value * AsmUnits.HertzPer(rate.Unit, key), unit: HertzQuantityValue.UnitEnum.Hz)
-                    : null),
-                detectorWavelengthSetting: Optional(Nanometers(wavelength)),
-                detectorBandwidthSetting: Optional(Nanometers(bandwidth)));
+                    : null,
+                detectorWavelengthSetting: Nanometers(wavelength),
+                detectorBandwidthSetting: Nanometers(bandwidth));
         }
 
         // A value a Site Extension gave, untouched, or null when blank: a blank optional value means none.
@@ -283,13 +280,6 @@ namespace Empower2Asm.Core.Mapping
 
         private static NanometersQuantityValue? Nanometers(double? value) =>
             value is double v ? new NanometersQuantityValue(v, unit: NanometersQuantityValue.UnitEnum.Nm) : null;
-
-        // The models write a set Option even when it holds null, and then reject it: leave it unset instead.
-        private static Option<T> Optional<T>(T? value)
-            where T : class
-        {
-            return value == null ? default : new Option<T>(value);
-        }
 
         private static string LeftOutBecause(Injection injection, int channelId) =>
             injection.Channels.FirstOrDefault(c => c.ChannelId == channelId) switch
@@ -343,9 +333,9 @@ namespace Empower2Asm.Core.Mapping
             return volume.Value == 0 ? volume with { Value = 0 } : volume;
         }
 
-        private static InjectionDocument MapInjection(Injection injection)
+        private static HplcInjectionDocument MapInjection(Injection injection)
         {
-            return new InjectionDocument(
+            return new HplcInjectionDocument(
                 autosamplerInjectionVolumeSettingChromatography: new CubicMillimetersQuantityValue(
                     AsmUnits.ToCubicMillimeters(InjectionVolume(injection), injection.Key),
                     unit: CubicMillimetersQuantityValue.UnitEnum.mm3),
@@ -396,24 +386,49 @@ namespace Empower2Asm.Core.Mapping
                 data: new AsmDatacubeData(
                     dimensions: new List<List<object>>
                     {
-                        Scale(cube.Times, AsmUnits.SecondsPer(cube.TimeUnit, key), key, $"the times of {of}"),
-                        Scale(cube.Wavelengths, AsmUnits.NanometersPer(cube.WavelengthUnit, key), key, $"the wavelengths of {of}"),
+                        Scale(cube.Times, AsmUnits.SecondsPer(cube.TimeUnit, key), key, $"the times of {of}").Cast<object>().ToList(),
+                        Scale(cube.Wavelengths, AsmUnits.NanometersPer(cube.WavelengthUnit, key), key, $"the wavelengths of {of}").Cast<object>().ToList(),
                     },
                     measures: new List<List<object>> { new List<object> { spectra.Placeholder } })), spectra);
         }
 
-        private static AsmDatacube MapTrace(InjectionKey key, ChromatogramTrace trace) =>
-            Cube(key, "chromatogram", trace, AsmUnits.Signal(trace.ValueUnit, key));
+        // A Detector Channel's chromatogram. The models hold its values as doubles, each the nearest to its decimal in ASM
+        // units, and it is written as those decimals again (DecimalChromatogramData).
+        private static ChromatogramDataCube MapTrace(InjectionKey key, ChromatogramTrace trace)
+        {
+            const string label = "chromatogram";
+            var signal = AsmUnits.Signal(trace.ValueUnit, key);
+            RequireOneValuePerTime(key, trace);
+            return new ChromatogramDataCube(
+                label: label,
+                cubeStructure: new ChromatogramDatacubeStructure(
+                    dimensions: new List<ChromatogramDimension>
+                    {
+                        new ChromatogramDimension(
+                            concept: ChromatogramDimension.ConceptEnum.RetentionTime,
+                            componentDatatype: ChromatogramDimension.ComponentDatatypeEnum.Double,
+                            unit: ChromatogramDimension.UnitEnum.S),
+                    },
+                    measures: new List<ChromatogramMeasure>
+                    {
+                        new ChromatogramMeasure(concept: signal.Concept, componentDatatype: ChromatogramMeasure.ComponentDatatypeEnum.Double, unit: signal.Unit),
+                    }),
+                data: new ChromatogramData(
+                    dimensions: new List<List<double>>
+                    {
+                        Scale(trace.Times, AsmUnits.SecondsPer(trace.TimeUnit, key), key, $"the times of the {label}").Select(v => (double)v).ToList(),
+                    },
+                    measures: new List<List<double>>
+                    {
+                        Scale(trace.Values, signal.Factor, key, $"the values of the {label}").Select(v => (double)v).ToList(),
+                    }));
+        }
 
+        // An Auxiliary Channel's trace, in the data cube the models give a Diagnostic Trace.
         private static AsmDatacube Cube(
             InjectionKey key, string label, ChromatogramTrace trace, (string Concept, string Unit, decimal Factor) signal)
         {
-            if (trace.Times.Length != trace.Values.Length)
-            {
-                throw new ArgumentException(
-                    $"Injection {key}: the chromatogram has {trace.Times.Length} times but {trace.Values.Length} values.");
-            }
-
+            RequireOneValuePerTime(key, trace);
             var timeFactor = AsmUnits.SecondsPer(trace.TimeUnit, key);
             return new AsmDatacube(
                 label: label,
@@ -427,15 +442,24 @@ namespace Empower2Asm.Core.Mapping
                         new AsmDatacubeComponent(concept: signal.Concept, componentDatatype: AsmDatacubeComponent.ComponentDatatypeEnum.Double, unit: signal.Unit),
                     }),
                 data: new AsmDatacubeData(
-                    dimensions: new List<List<object>> { Scale(trace.Times, timeFactor, key, $"the times of the {label}") },
-                    measures: new List<List<object>> { Scale(trace.Values, signal.Factor, key, $"the values of the {label}") }));
+                    dimensions: new List<List<object>> { Scale(trace.Times, timeFactor, key, $"the times of the {label}").Cast<object>().ToList() },
+                    measures: new List<List<object>> { Scale(trace.Values, signal.Factor, key, $"the values of the {label}").Cast<object>().ToList() }));
+        }
+
+        private static void RequireOneValuePerTime(InjectionKey key, ChromatogramTrace trace)
+        {
+            if (trace.Times.Length != trace.Values.Length)
+            {
+                throw new ArgumentException(
+                    $"Injection {key}: the chromatogram has {trace.Times.Length} times but {trace.Values.Length} values.");
+            }
         }
 
         // Every value of an axis or trace, in ASM units; of says which, in the error a non-finite value fails with.
-        private static List<object> Scale(float[] values, decimal factor, InjectionKey key, string of) =>
+        private static List<decimal> Scale(float[] values, decimal factor, InjectionKey key, string of) =>
             values.Select(v => float.IsNaN(v) || float.IsInfinity(v)
                     ? throw new ArgumentException($"Injection {key}: {of} contain a {v} value.")
-                    : (object)AsmNumbers.Scaled(v, factor))
+                    : AsmNumbers.Scaled(v, factor))
                 .ToList();
     }
 }
