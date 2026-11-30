@@ -12,7 +12,9 @@ namespace Empower2Asm.Core.Tests.Snapshots
     /// short part of each Injection. They pin down how Empower reports its data:
     /// 2443: three Channels (ELSD, pressure, PDA with spectra) and two Results of the PDA Channel, 6.00-6.05 min;
     /// 2763: three 2D Channels and no Result, 0-0.5 min;
-    /// 1783: six 2D Channels and a calibrated Result, 0-0.5 min.
+    /// 1783: six 2D Channels and a calibrated Result, 0-0.5 min;
+    /// 1751: the same six Channels and calibration, at a dilution of 1.91, its RI Channel processed twice (the second
+    /// time integrated by hand), 0-0.5 min.
     /// </summary>
     public class RecordedSnapshotTests
     {
@@ -25,16 +27,16 @@ namespace Empower2Asm.Core.Tests.Snapshots
         [Fact]
         public void The_recorded_Injections_are_found_like_in_Empower()
         {
-            var all = Source.FindInjections("Fixtures", new InjectionQuery.Injections(new[] { 1783, 2443, 2763 }));
+            var all = Source.FindInjections("Fixtures", new InjectionQuery.Injections(new[] { 1751, 1783, 2443, 2763 }));
 
-            Assert.Equal(3, all.Count);
+            Assert.Equal(4, all.Count);
             Assert.Equal(new[] { 2443 }, Source.FindInjections("Fixtures", new InjectionQuery.SampleSet(2343)).Select(k => k.InjectionId));
         }
 
         [Fact]
         public void A_2D_trace_is_in_minutes_and_in_the_detector_units()
         {
-            foreach (var channel in new[] { 1783, 2443, 2763 }.SelectMany(id => Load(id).Channels).Where(c => c.Trace != null))
+            foreach (var channel in new[] { 1751, 1783, 2443, 2763 }.SelectMany(id => Load(id).Channels).Where(c => c.Trace != null))
             {
                 Assert.Equal("min", channel.Trace!.TimeUnit);
                 Assert.Equal(channel.DetectorUnits, channel.Trace.ValueUnit);
@@ -147,6 +149,54 @@ namespace Empower2Asm.Core.Tests.Snapshots
             Assert.Equal(peak.Concentration!.Value * injection.InjectionVolume!.Value, peak.Amount!.Value, 6);
             Assert.Equal("%", peak.Amount.Unit);
             Assert.Equal("", peak.Concentration.Unit);
+        }
+
+        [Fact]
+        public void The_amount_already_includes_the_Results_dilution()
+        {
+            // The calibration of 1783 and 1751, as a least-squares line through its standards (Response = a + b × X):
+            // it gives back each Amount at a dilution of 1.
+            const double a = 5245.43379964529, b = 39275.6000346647;
+            var peaks = new[] { 1783, 1751 }
+                .SelectMany(id => Load(id).Results)
+                .Select(r => (r.Dilution, Peak: Assert.Single(r.Peaks)))
+                .ToList();
+
+            Assert.Equal(new[] { 1, 1.91, 1.91 }, peaks.Select(p => p.Dilution!.Value), new ToleranceComparer(1e-6));
+            foreach (var (dilution, peak) in peaks)
+            {
+                var curve = (peak.Area!.Value - a) / b;
+                Assert.Equal(1, peak.Amount!.Value / (curve * dilution!.Value), 4);
+            }
+        }
+
+        private sealed class ToleranceComparer : System.Collections.Generic.IEqualityComparer<double>
+        {
+            private readonly double _tolerance;
+
+            public ToleranceComparer(double tolerance) => _tolerance = tolerance;
+
+            public bool Equals(double x, double y) => Math.Abs(x - y) <= _tolerance;
+
+            public int GetHashCode(double value) => 0;
+        }
+
+        [Fact]
+        public void A_2D_Channel_processed_twice_keeps_both_Results()
+        {
+            var results = Load(1751).Results;
+
+            Assert.Equal(new[] { 2265, 2284 }, results.Select(r => r.ResultId));
+            Assert.All(results, r => Assert.Equal(1752, r.ChannelId));
+            Assert.All(results, r => Assert.Equal("No", r.OtherFields["ResultSuperseded"]));
+        }
+
+        [Fact]
+        public void A_peak_integrated_by_hand_has_a_lowercase_integration_type()
+        {
+            var types = Load(1751).Results.Select(r => Assert.Single(r.Peaks).OtherFields["IntType"]);
+
+            Assert.Equal(new[] { "BB", "bb" }, types);
         }
     }
 }

@@ -109,6 +109,7 @@ namespace Empower2Asm.Core.Tests.Mapping
         // take, nor with a double's binary noise.
         [Theory]
         [InlineData("Demo", "1001.json")]
+        [InlineData("Fixtures", "1751.json")]
         [InlineData("Fixtures", "1783.json")]
         [InlineData("Fixtures", "2443.json")]
         [InlineData("Fixtures", "2763.json")]

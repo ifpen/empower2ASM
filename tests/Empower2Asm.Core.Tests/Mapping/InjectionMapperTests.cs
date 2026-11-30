@@ -647,6 +647,12 @@ namespace Empower2Asm.Core.Tests.Mapping
             AsmSchema.AssertValid(AsmJson.Serialize(InjectionMapper.Map(Recorded(1783))));
         }
 
+        [Fact]
+        public void A_recorded_Injection_processed_twice_at_a_dilution_maps_to_a_valid_document()
+        {
+            AsmSchema.AssertValid(AsmJson.Serialize(InjectionMapper.Map(Recorded(1751))));
+        }
+
         [Theory]
         [InlineData("MWD: Signal A, 226 nm/Bw:4 nm", 226.0, 4.0)]
         [InlineData("VWD: Signal A, 242 nm", 242.0, null)]
