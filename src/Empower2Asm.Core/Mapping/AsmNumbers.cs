@@ -9,5 +9,12 @@ namespace Empower2Asm.Core.Mapping
         /// </summary>
         public static decimal Scaled(float value, decimal factor) =>
             (decimal)value * factor / 1.0000000000000000000000000000m;
+
+        /// <summary>
+        /// The decimal a double held for one was converted from, trailing zeros dropped: .NET Framework converts a double
+        /// to its 15 first significant digits, more than any <see cref="Scaled"/> value has.
+        /// </summary>
+        public static decimal Decimal(double value) =>
+            (decimal)value / 1.0000000000000000000000000000m;
     }
 }
