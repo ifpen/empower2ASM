@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Empower2Asm.Core.Mapping;
 using Empower2Asm.Core.Snapshots;
 using Empower2Asm.Core.Source;
@@ -40,6 +41,57 @@ namespace Empower2Asm.Core.Tests.Mapping
             Assert.Equal(2.22, values[values.Length - 1]);
             AsmSchema.AssertValidFile(_file);
         }
+
+        [Fact]
+        public void The_document_validated_holds_the_first_values_of_the_spectra()
+        {
+            var injection = WithFullSizeSpectra(new SnapshotSource(Path.Combine(AppContext.BaseDirectory, "Fixtures", "snapshots"), "EMPOWER")
+                .LoadInjection(new InjectionKey("EMPOWER", "Fixtures", 2443)));
+
+            var json = AsmJson.ForValidation(InjectionMapper.Map(injection));
+
+            var values = ReadSpectra(System.Text.Encoding.UTF8.GetBytes(json));
+            Assert.Equal(new[] { 0, 0.001, 0.002, 0.003, 0.004, 0.005, 0.006, 0.007, 0.008, 0.009 }, values);
+        }
+
+        [Fact]
+        public void The_document_validated_holds_the_first_values_of_each_data_cube_and_everything_else_in_full()
+        {
+            var document = InjectionMapper.Map(new SnapshotSource(Path.Combine(AppContext.BaseDirectory, "Fixtures", "snapshots"), "EMPOWER")
+                .LoadInjection(new InjectionKey("EMPOWER", "Fixtures", 1783)));
+
+            var validated = JsonNode.Parse(AsmJson.ForValidation(document))!;
+            var written = JsonNode.Parse(AsmJson.Serialize(document))!;
+
+            var cubes = Cubes(validated).Zip(Cubes(written), (c, f) => (Cut: c, Full: f)).ToList();
+            // Six Channels, a chromatogram each.
+            Assert.Equal(6, cubes.Count);
+            foreach (var (cut, full) in cubes)
+            {
+                foreach (var part in new[] { "dimensions", "measures" })
+                {
+                    foreach (var (values, all) in cut["data"]![part]!.AsArray().Zip(full["data"]![part]!.AsArray(), (c, f) => (c!.AsArray(), f!.AsArray())))
+                    {
+                        Assert.True(all.Count > 10);
+                        Assert.Equal(all.Take(10).Select(v => v!.ToJsonString()), values.Select(v => v!.ToJsonString()));
+                    }
+                }
+
+                cut.Remove("data");
+                full.Remove("data");
+            }
+
+            // Once their values are set aside, the two documents are the same.
+            Assert.Equal(written.ToJsonString(), validated.ToJsonString());
+        }
+
+        private static System.Collections.Generic.List<JsonObject> Cubes(JsonNode? node) => node switch
+        {
+            JsonObject o when o.ContainsKey("cube-structure") && o.ContainsKey("data") => new System.Collections.Generic.List<JsonObject> { o },
+            JsonObject o => o.SelectMany(p => Cubes(p.Value)).ToList(),
+            JsonArray a => a.SelectMany(Cubes).ToList(),
+            _ => new System.Collections.Generic.List<JsonObject>(),
+        };
 
         // A consumer compares documents to tell a reprocessed Injection from one exported again: nothing drawn afresh
         // on each export, such as a random identifier (the spectra placeholder), may reach the bytes.

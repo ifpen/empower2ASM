@@ -34,12 +34,39 @@ namespace Empower2Asm.Core.Mapping
         /// </summary>
         public static void Write(Stream stream, AsmDocument document)
         {
-            var json = JsonSerializer.Serialize(document.Model, Options);
+            using var writer = new StreamWriter(stream, Utf8, 1 << 16, leaveOpen: true);
+            Fill(writer, document, JsonSerializer.Serialize(document.Model, Options), valuesKept: null);
+        }
+
+        /// <summary>
+        /// The document's JSON as it is validated against the schema: every data cube's values, the PDA spectra's
+        /// included, cut down to their first <see cref="CutDatacubeData.KeptValues"/>. The schema only requires each of
+        /// them to be a number, which every value the mapper writes is: the rest would add nothing but minutes to the check
+        /// (ADR 0009).
+        /// </summary>
+        internal static string ForValidation(AsmDocument document)
+        {
+            using var writer = new StringWriter(CultureInfo.InvariantCulture);
+            Fill(writer, document, JsonSerializer.Serialize(document.Model, ValidationOptions), CutDatacubeData.KeptValues);
+            return writer.ToString();
+        }
+
+        private static readonly JsonSerializerOptions ValidationOptions = CreateValidationOptions();
+
+        // The written options, with data cubes' values cut down: STJ takes the first converter for a type.
+        private static JsonSerializerOptions CreateValidationOptions()
+        {
+            var options = new JsonSerializerOptions(Options);
+            options.Converters.Insert(0, new CutDatacubeData());
+            return options;
+        }
+
+        private static void Fill(TextWriter writer, AsmDocument document, string json, int? valuesKept)
+        {
             var placed = document.Spectra
                 .Select(s => (Spectra: s, Placeholder: "\"" + s.Placeholder + "\"", At: json.IndexOf("\"" + s.Placeholder + "\"", StringComparison.Ordinal)))
                 .OrderBy(p => p.At)
                 .ToList();
-            using var writer = new StreamWriter(stream, Utf8, 1 << 16, leaveOpen: true);
             var position = 0;
             foreach (var (spectra, placeholder, at) in placed)
             {
@@ -49,28 +76,34 @@ namespace Empower2Asm.Core.Mapping
                 }
 
                 writer.Write(json.Substring(position, at - position));
-                WriteValues(writer, spectra);
+                WriteValues(writer, spectra, valuesKept ?? int.MaxValue);
                 position = at + placeholder.Length;
             }
 
             writer.Write(json.Substring(position));
         }
 
-        // Spectrum after spectrum, wavelength varying fastest (ADR 0005), as the 2D traces' values are written.
-        private static void WriteValues(TextWriter writer, StreamedSpectra spectra)
+        // Spectrum after spectrum, wavelength varying fastest (ADR 0005), as the 2D traces' values are written: all of
+        // them, or the first ones only.
+        private static void WriteValues(TextWriter writer, StreamedSpectra spectra, int valuesKept)
         {
-            var first = true;
+            var written = 0;
             foreach (var spectrum in spectra.Cube.Values)
             {
                 foreach (var value in spectrum)
                 {
-                    if (!first)
+                    if (written == valuesKept)
+                    {
+                        return;
+                    }
+
+                    if (written > 0)
                     {
                         writer.Write(',');
                     }
 
                     writer.Write(AsmNumbers.Scaled(value, spectra.Factor).ToString(CultureInfo.InvariantCulture));
-                    first = false;
+                    written++;
                 }
             }
         }

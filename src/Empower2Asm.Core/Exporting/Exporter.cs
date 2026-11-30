@@ -4,16 +4,18 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using Empower2Asm.Core.IO;
 using Empower2Asm.Core.Mapping;
 using Empower2Asm.Core.Sites;
 using Empower2Asm.Core.Source;
+using Empower2Asm.Core.Validation;
 
 namespace Empower2Asm.Core.Exporting
 {
     /// <summary>
-    /// Runs one Export Run: selects Injections Project by Project, maps each one and writes its ASM Document to
-    /// <c>&lt;output&gt;/&lt;Project&gt;/&lt;InjectionId&gt;.json</c>.
+    /// Runs one Export Run: selects Injections Project by Project, maps each one, checks its ASM Document against the
+    /// liquid chromatography schema and writes it to <c>&lt;output&gt;/&lt;Project&gt;/&lt;InjectionId&gt;.json</c>.
     /// </summary>
     public sealed class Exporter
     {
@@ -24,14 +26,28 @@ namespace Empower2Asm.Core.Exporting
         private readonly string _output;
         private readonly Action<string> _log;
         private readonly SiteExtension _siteExtension;
+        private readonly string? _schemaErrors;
+        private readonly AsmValidator _validator;
 
-        /// <summary>Creates an exporter writing under <paramref name="output"/> and logging each line to <paramref name="log"/>.</summary>
-        public Exporter(IEmpowerSource source, string output, Action<string> log, SiteExtension? siteExtension = null)
+        /// <summary>
+        /// Creates an exporter writing under <paramref name="output"/> and logging each line to <paramref name="log"/>.
+        /// Every error of an invalid ASM Document is appended to <paramref name="schemaErrors"/> when given; the log
+        /// names only where it fails.
+        /// </summary>
+        public Exporter(IEmpowerSource source, string output, Action<string> log, SiteExtension? siteExtension = null, string? schemaErrors = null)
+            : this(source, output, log, siteExtension, schemaErrors, AsmValidator.LiquidChromatography)
+        {
+        }
+
+        /// <summary>An exporter checking documents against another schema release, for tests.</summary>
+        internal Exporter(IEmpowerSource source, string output, Action<string> log, SiteExtension? siteExtension, string? schemaErrors, AsmValidator validator)
         {
             _source = source;
             _output = output;
             _log = log;
             _siteExtension = siteExtension ?? new SiteExtension();
+            _schemaErrors = schemaErrors;
+            _validator = validator;
         }
 
         /// <summary>Exports the Injections a query selects in each Project, or in every visible Project when <paramref name="projects"/> is null.</summary>
@@ -96,6 +112,11 @@ namespace Empower2Asm.Core.Exporting
 
                         _log($"{key} OK: {path} ({Seconds(watch)})");
                     }
+                    catch (InvalidAsmDocumentException e)
+                    {
+                        failedInjections.Add(key);
+                        _log($"{key} FAILED: {e.Message} ({ListErrors(key, e)}) ({Seconds(watch)})");
+                    }
                     catch (Exception e)
                     {
                         // Whatever went wrong (Empower, the data, a Site Extension rule, the disk) concerns this
@@ -121,6 +142,7 @@ namespace Empower2Asm.Core.Exporting
                 warned = true;
                 _log($"{key} warning: {warning}");
             });
+            Validate(document);
             var folder = ProjectFolder(key.Project);
             Directory.CreateDirectory(folder);
             var path = Path.Combine(folder, key.InjectionId.ToString(CultureInfo.InvariantCulture) + ".json");
@@ -129,6 +151,58 @@ namespace Empower2Asm.Core.Exporting
             ReplacedFile.Write(path, stream => AsmJson.Write(stream, document));
             return (path, warned);
         }
+
+        // Before anything is written, so that an invalid document never reaches the folder.
+        private void Validate(AsmDocument document)
+        {
+            var json = AsmJson.ForValidation(document);
+            if (!_validator.IsValid(json))
+            {
+                throw new InvalidAsmDocumentException(_validator.Release, _validator.Errors(json));
+            }
+        }
+
+        // How many errors an invalid document has, and where they are all listed: one block per Injection in the schema
+        // errors file, the likeliest first, then those of the schema's alternatives the document most probably didn't mean.
+        private string ListErrors(InjectionKey key, InvalidAsmDocumentException invalid)
+        {
+            var count = $"{invalid.Errors.Count} errors";
+            if (_schemaErrors == null)
+            {
+                return count;
+            }
+
+            var block = new StringBuilder();
+            block.AppendLine(DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture) +
+                $" {key}: not valid against the liquid chromatography schema {invalid.Release}");
+            foreach (var error in invalid.Errors.Where(e => e.OnLikeliestBranch))
+            {
+                block.AppendLine($"  {Line(error)}");
+            }
+
+            if (invalid.Errors.Any(e => !e.OnLikeliestBranch))
+            {
+                block.AppendLine("  In the schema's alternatives the document most probably doesn't mean:");
+                foreach (var error in invalid.Errors.Where(e => !e.OnLikeliestBranch))
+                {
+                    block.AppendLine($"    {Line(error)}");
+                }
+            }
+
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(_schemaErrors))!);
+                File.AppendAllText(_schemaErrors, block.ToString(), new UTF8Encoding(false));
+                return $"{count}, all in {_schemaErrors}";
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                return $"{count}, not listed: {OneLine(e.Message)}";
+            }
+        }
+
+        private static string Line(SchemaError error) =>
+            OneLine($"{error.Location} [{error.Keyword}] {error.Message} (schema {error.SchemaPath})");
 
         /// <summary>
         /// A named Project as Empower spells it, so that the injection identifier and the folder don't depend on the

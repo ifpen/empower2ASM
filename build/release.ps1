@@ -10,7 +10,8 @@
     2. Runs the Core tests.
     3. Builds the CLI in Release, versioned from -Version.
     4. Fails if any Empower Toolkit file is in the output.
-    5. Zips the output with README.md and LICENCE.txt into artifacts\empower2asm-<version>.zip.
+    5. Zips the output with README.md, LICENCE.txt and the built-in schema's note (THIRD-PARTY-NOTICES.md) into
+       artifacts\empower2asm-<version>.zip.
     6. With -Publish: tags v<version>, pushes the tag and creates the GitHub pre-release with the zip.
 
 .EXAMPLE
@@ -58,6 +59,8 @@ foreach ($path in $staging, $zip) { if (Test-Path $path) { Remove-Item -Recurse 
 New-Item -ItemType Directory -Force $staging | Out-Null
 Get-ChildItem $output | Where-Object { $_.Extension -ne '.pdb' } | Copy-Item -Destination $staging -Recurse
 Copy-Item README.md, LICENCE.txt -Destination $staging
+# The Allotrope schema built into Empower2Asm.Core.dll keeps Allotrope's licence: its note ships with it.
+Copy-Item src\Empower2Asm.Core\Schemas\README.md -Destination (Join-Path $staging 'THIRD-PARTY-NOTICES.md')
 Compress-Archive -Path (Join-Path $staging '*') -DestinationPath $zip
 Remove-Item -Recurse -Force $staging
 Write-Host "== $zip ($([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB)"
