@@ -23,6 +23,7 @@ Commands:
       --credential Windows Credential Manager generic credential holding the Empower user (default: empower2asm).
                    Create it as the Windows user the export runs as: cmdkey /generic:empower2asm /user:<user> /pass
       --log        Log file to append to (default: a new file per run in <folder>/logs).
+                   Every error of a document not valid against the schema goes beside it, in <log name>.schema-errors.txt.
       Exit code: 0 everything converted (or nothing selected), 1 an Injection or Project failed, 2 wrong command line.
   projects                                  List the Projects visible to the Empower user.
   fields --project <name>                    List every Empower field name, per field type.
@@ -209,7 +210,7 @@ Every command logs in to Empower as export does, and takes:
                 }
 
                 using var connection = new EmpowerConnection(login);
-                var summary = new Exporter(new EmpowerSource(connection), output, log.Write)
+                var summary = new Exporter(new EmpowerSource(connection), output, log.Write, schemaErrors: log.SchemaErrorsPath)
                     .Run(named.Count == 0 ? null : named, query);
                 log.Write($"Export Run finished in {(DateTime.Now - started).TotalMinutes.ToString("0.0", CultureInfo.InvariantCulture)} min, exit code {summary.ExitCode}.");
                 return summary.ExitCode;

@@ -24,6 +24,12 @@ namespace Empower2Asm.Cli
         /// <summary>The log file.</summary>
         public string Path { get; }
 
+        /// <summary>
+        /// The file beside the log that every error of an invalid ASM Document is appended to: the log's name with
+        /// <c>.schema-errors.txt</c> for extension.
+        /// </summary>
+        public string SchemaErrorsPath => System.IO.Path.ChangeExtension(Path, ".schema-errors.txt");
+
         /// <summary>Opens <paramref name="logFile"/>, or a new file named after the start time under the output's log folder.</summary>
         public static RunLog Open(string output, string? logFile, DateTime started) =>
             new RunLog(logFile ?? System.IO.Path.Combine(

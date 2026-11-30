@@ -1,0 +1,2 @@
+# Allotrope's schemas are kept byte for byte as published (LF): their SHA-256 is checked against upstream's.
+*.schema.json -text

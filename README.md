@@ -147,7 +147,7 @@ var document = InjectionMapper.Map(injection, siteExtension);
 
 ## Exporting
 
-`export` writes one ASM Document per selected Injection, to `<output>/<Project>/<InjectionId>.json` (a sub-Project `Parent\Child` in `<output>/Parent/Child/`), and is meant to run unattended. It applies the default rules: the Sample Name as Sample Identifier, each Result's own Empower dilution, Empower's peak names. Connecting a Site Extension to `export` is [#35](https://github.com/ifpen/empower2ASM/issues/35).
+`export` writes one ASM Document per selected Injection, to `<output>/<Project>/<InjectionId>.json` (a sub-Project `Parent\Child` in `<output>/Parent/Child/`), and is meant to run unattended. Each document is checked against the liquid chromatography schema before it is written (see [Schema validation](#schema-validation)). It applies the default rules: the Sample Name as Sample Identifier, each Result's own Empower dilution, Empower's peak names. Connecting a Site Extension to `export` is [#35](https://github.com/ifpen/empower2ASM/issues/35).
 
 ```powershell
 empower2asm export --all-projects --from -7d --to 0d --output D:\asm --database MYDB.world
@@ -161,9 +161,9 @@ empower2asm export --all-projects --from -7d --to 0d --output D:\asm --database 
 | `--output <folder>` | Required. Existing documents are overwritten: a document is written to a temporary file and then renamed, so readers never see a half-written one. |
 | `--database <name>` | Required. The Empower database (Oracle service), as for [every command](#reading-empower). The injection identifier names the database by it, in upper case. |
 | `--credential <target>` | The Empower login, as for [every command](#reading-empower). |
-| `--log <file>` | Appends the log to this file instead of a new file per Export Run in `<output>/logs/`. |
+| `--log <file>` | Appends the log to this file instead of a new file per Export Run in `<output>/logs/`. Schema errors are appended beside it (see [Schema validation](#schema-validation)). |
 
-**Failures.** An Injection that fails (Empower error, unknown unit, invalid value, see [Invalid values](#invalid-values), a date whose time zone can't be read, see [Dates and time zones](#dates-and-time-zones)) or a Project that fails (login, search, a `--project` that names no Project or two Projects differing only in case, a name that can't be a folder, including `logs`, or whose folder a Project differing only in case already uses) is logged and skipped, and the Export Run carries on. Every line of the log is timestamped: one line per Injection (`OK` with the document written, or `FAILED` with the reason, and how long it took), the mapper's warnings, and a final summary.
+**Failures.** An Injection that fails (Empower error, unknown unit, invalid value, see [Invalid values](#invalid-values), a date whose time zone can't be read, see [Dates and time zones](#dates-and-time-zones), a document not valid against the schema, see [Schema validation](#schema-validation)) or a Project that fails (login, search, a `--project` that names no Project or two Projects differing only in case, a name that can't be a folder, including `logs`, or whose folder a Project differing only in case already uses) is logged and skipped, and the Export Run carries on. Every line of the log is timestamped: one line per Injection (`OK` with the document written, or `FAILED` with the reason, and how long it took), the mapper's warnings, and a final summary.
 
 **Exporting again.** A consumer recognises an Injection by its injection identifier, `<database>/<Project>/<InjectionId>`, also written as the `ASM file identifier`: a document with the same identifier but other content replaces the earlier one. Empower gives no name of its own for the database, so the identifier names it by `--database`, in upper case: `mydb.world` and `MYDB.world` give one identifier. Every Export Run feeding one consumer reaches the database through the same Oracle service name (`MYDB` and `MYDB.world` are two names). The identifier spells the Project as Empower does, however `--project` was typed. Exported again by the same converter, from any machine, the same Injection is written as the same bytes (the machine's time zone plays no part, see [Dates and time zones](#dates-and-time-zones)). Its document changes when Empower's data for it change, such as a new Result after reprocessing, and when the converter changes: `ASM converter version` gives its version and commit.
 
@@ -180,6 +180,16 @@ The converter writes only values that can be true of a sample, whether they come
 - a negative injection volume.
 
 An injection volume of zero is valid: it is a run that injects nothing, such as a system or test run (a dwell-volume test, a shutdown run). Such an Injection is converted like any other, with an injection volume of 0 mm³; its Peaks have no Concentration (see [Warnings](#warnings)).
+
+#### Schema validation
+
+Every ASM Document is checked against the Allotrope liquid chromatography schema REC/2026/09, built into the converter, before it is written. Each data cube is checked with its first 10 values, its structure in full: the schema asks each value to be a number, which every value written is ([ADR 0009](docs/adr/0009-schema-validation-checks-each-data-cubes-first-values.md)). A document that isn't valid is not written: its Injection fails, with a log line naming up to three places in the document where it fails, and how many errors were found.
+
+```
+DB/Project/101 FAILED: not valid against the liquid chromatography schema REC/2026/09 at …/measurement document/0/chromatogram data cube/cube-structure/measures/0/unit (14 errors, all in D:\asm\logs\2026-11-30_020000.schema-errors.txt) (1.2 s)
+```
+
+`…/` stands for the path to the Measurements, `/liquid chromatography aggregate document/liquid chromatography document/0/measurement aggregate document/`. Every error is appended to a file beside the log, named after it with `.schema-errors.txt` for extension: one block per Injection, one line per error, with its place in the document, the schema keyword that failed, its message and its place in the schema. Where the schema offers alternatives, such as one per detector, the errors of the alternative the document most probably meant come first, then those of the others.
 
 #### Dates and time zones
 
@@ -239,7 +249,7 @@ dotnet test tests/Empower2Asm.IntegrationTests
 
 The code is available under the [CeCILL 2.1][cecill-2.1] license, which is compatible with GNU GPL, GNU Affero GPL and EUPL.
 
-The Allotrope schema used by the tests, in `tests/Empower2Asm.Core.Tests/Fixtures/schemas/`, keeps the Allotrope Foundation's licence ([see its note](tests/Empower2Asm.Core.Tests/Fixtures/schemas/README.md)).
+The Allotrope schemas keep the Allotrope Foundation's licence: REC/2026/09, built into the converter from `src/Empower2Asm.Core/Schemas/` ([see its note](src/Empower2Asm.Core/Schemas/README.md), shipped in the release as `THIRD-PARTY-NOTICES.md`), and REC/2026/07, used by the tests from `tests/Empower2Asm.Core.Tests/Fixtures/schemas/` ([see its note](tests/Empower2Asm.Core.Tests/Fixtures/schemas/README.md)).
 
 [asm]: https://www.allotrope.org/asm
 [ifpen]: https://www.ifpenergiesnouvelles.com/

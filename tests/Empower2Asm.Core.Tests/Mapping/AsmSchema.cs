@@ -1,25 +1,20 @@
-using System;
 using System.IO;
 using System.Linq;
-using System.Text.Json;
-using Json.Schema;
+using Empower2Asm.Core.Validation;
 using Xunit.Sdk;
 
 namespace Empower2Asm.Core.Tests.Mapping
 {
     /// <summary>
-    /// Validates ASM Documents against the REC/2026/09 liquid chromatography schema. Every mapping test should end
-    /// with <see cref="AssertValid"/>.
+    /// Validates ASM Documents against the liquid chromatography schema the converter checks them with. Every mapping
+    /// test should end with <see cref="AssertValid"/>.
     /// </summary>
     public static class AsmSchema
     {
-        private static readonly Lazy<JsonSchema> Schema = new Lazy<JsonSchema>(() => JsonSchema.FromText(File.ReadAllText(
-            Path.Combine(AppContext.BaseDirectory, "Fixtures", "schemas", "liquid-chromatography.tabular.embed.schema.json"))));
-
         // Longer than any line but a PDA Channel's spectra, written as one line of numbers.
         private const int LongestLine = 1_000_000;
 
-        /// <summary>Fails with every schema error when the written document doesn't validate. See <see cref="Read"/>.</summary>
+        /// <summary>Fails with the first 50 schema errors when the written document doesn't validate. See <see cref="Read"/>.</summary>
         public static void AssertValidFile(string path) => AssertValid(Read(path));
 
         /// <summary>
@@ -70,25 +65,16 @@ namespace Empower2Asm.Core.Tests.Mapping
             return json.ToString();
         }
 
-        /// <summary>Fails with every schema error when the JSON doesn't validate.</summary>
+        /// <summary>Fails with the first 50 schema errors when the JSON doesn't validate.</summary>
         public static void AssertValid(string json)
         {
-            using var document = JsonDocument.Parse(json);
-            // A yes/no evaluation first: listing every node's result runs a 32-bit process out of memory on a full-length
-            // chromatogram. The detailed list is only built for an invalid document.
-            if (Schema.Value.Evaluate(document.RootElement, new EvaluationOptions { OutputFormat = OutputFormat.Flag }).IsValid)
+            if (AsmValidator.LiquidChromatography.IsValid(json))
             {
                 return;
             }
 
-            var results = Schema.Value.Evaluate(
-                document.RootElement,
-                new EvaluationOptions { OutputFormat = OutputFormat.List });
-
-            var errors = (results.Details ?? Enumerable.Empty<EvaluationResults>())
-                .Where(d => d.Errors != null)
-                .SelectMany(d => d.Errors!.Select(e => $"{d.InstanceLocation} ({d.EvaluationPath}): {e.Value}"))
-                .Distinct()
+            var errors = AsmValidator.LiquidChromatography.Errors(json)
+                .Select(e => $"{e.Location} [{e.Keyword}] {e.Message} ({e.SchemaPath})")
                 .Take(50);
             throw new XunitException("The ASM Document is not schema-valid:\n" + string.Join("\n", errors));
         }

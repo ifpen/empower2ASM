@@ -6,8 +6,21 @@
 
   <ItemGroup>
     <PackageReference Include="IFPEN.AllotropeConverters.AllotropeModels.Hplc" />
+    <!-- Validates each ASM Document against the schema before it is written. -->
+    <PackageReference Include="JsonSchema.Net" />
     <!-- The tz database's zone abbreviations (CET, CEST…), which give the UTC offset of a date-time from Empower. -->
     <PackageReference Include="NodaTime" />
     <PackageReference Include="System.Text.Json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Built in, so that no one can loosen the check by editing a file next to the executable. See Schemas/README.md. -->
+    <EmbeddedResource Include="Schemas\REC\2026\09\liquid-chromatography.tabular.embed.schema.json"
+                      LogicalName="Empower2Asm.Core.Schemas.liquid-chromatography.REC-2026-09.schema.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Empower2Asm.Core.Tests" />
+    <InternalsVisibleTo Include="Empower2Asm.IntegrationTests" />
   </ItemGroup>
 </Project>

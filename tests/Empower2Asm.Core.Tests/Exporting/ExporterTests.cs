@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Empower2Asm.Core.Exporting;
 using Empower2Asm.Core.Snapshots;
 using Empower2Asm.Core.Source;
+using Empower2Asm.Core.Tests.Validation;
 using Xunit;
 
 namespace Empower2Asm.Core.Tests.Exporting
@@ -303,6 +305,42 @@ namespace Empower2Asm.Core.Tests.Exporting
             Assert.Equal(0, summary.Converted);
             Assert.Equal(0, summary.ExitCode);
             Assert.Equal("0 converted (0 with warnings), 0 Injection(s) failed, 0 Project(s) failed.", _log[_log.Count - 1]);
+        }
+
+        [Fact]
+        public void An_Injection_whose_ASM_Document_is_not_valid_fails_and_the_others_are_written()
+        {
+            // Against the schema release before the converter's, the recorded 2443 (PDA spectra included) is valid but
+            // 1783 and 2763 are not: each has a detector that release doesn't describe yet.
+            var recorded = new SnapshotSource(Path.Combine(AppContext.BaseDirectory, "Fixtures", "snapshots"), "EMPOWER");
+            var errorsFile = Path.Combine(_output, "logs", "run.schema-errors.txt");
+
+            var summary = new Exporter(recorded, _output, _log.Add, null, errorsFile, AsmValidatorTests.Rec202607)
+                .Run(new[] { "Fixtures" }, new InjectionQuery.Injections(new[] { 1783, 2443, 2763 }));
+
+            Assert.Equal(new[] { @"Fixtures\2443.json" }, WrittenFiles());
+            Assert.Equal(new[] { 1783, 2763 }, summary.FailedInjections.Select(k => k.InjectionId));
+            Assert.Equal(1, summary.ExitCode);
+            var failed = Assert.Single(_log, line => line.StartsWith("EMPOWER/Fixtures/1783 FAILED: "));
+            Assert.Matches(
+                @"FAILED: not valid against the liquid chromatography schema REC/2026/07 at …/measurement document/0/[^,]+(, [^,]+){0,2} " +
+                @"\(\d+ errors, all in " + Regex.Escape(errorsFile) + @"\) \(\d+\.\d s\)$",
+                failed);
+            var listed = File.ReadAllLines(errorsFile);
+            Assert.Contains(listed, line => line.EndsWith(" EMPOWER/Fixtures/1783: not valid against the liquid chromatography schema REC/2026/07"));
+            Assert.Contains(listed, line => line.EndsWith(" EMPOWER/Fixtures/2763: not valid against the liquid chromatography schema REC/2026/07"));
+            Assert.Contains(listed, line => line.StartsWith("  /liquid chromatography aggregate document/") && line.Contains(" [const] "));
+        }
+
+        [Fact]
+        public void Without_a_file_for_them_the_schema_errors_are_only_counted()
+        {
+            var recorded = new SnapshotSource(Path.Combine(AppContext.BaseDirectory, "Fixtures", "snapshots"), "EMPOWER");
+
+            new Exporter(recorded, _output, _log.Add, null, null, AsmValidatorTests.Rec202607)
+                .Run(new[] { "Fixtures" }, new InjectionQuery.Injections(new[] { 1783 }));
+
+            Assert.Matches(@"^EMPOWER/Fixtures/1783 FAILED: .* \(\d+ errors\) \(\d+\.\d s\)$", Assert.Single(_log, line => line.Contains("FAILED")));
         }
 
         private string[] WrittenFiles() =>
