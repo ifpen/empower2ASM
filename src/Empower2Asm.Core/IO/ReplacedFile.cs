@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Concurrent;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace Empower2Asm.Core.IO
@@ -15,28 +17,36 @@ namespace Empower2Asm.Core.IO
             TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2),
         };
 
-        // A temporary file this old belongs to no write still running: its process ended before it could remove it.
+        // A temporary file this much older than a document just written belongs to no write still running: its process
+        // ended before it could remove it.
         internal static readonly TimeSpan Abandoned = TimeSpan.FromHours(1);
+
+        // The folders whose abandoned temporary files this process has removed: once per folder is enough, since what
+        // this process abandons it removes itself.
+        private static readonly ConcurrentDictionary<string, bool> Cleaned =
+            new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
         /// Writes to a temporary file next to <paramref name="path"/>, then moves it into place. A failed write never
-        /// leaves a truncated file, nor a temporary one; a write whose process is killed leaves its temporary file,
-        /// which the next write of the same path removes. Each write has its own temporary file, so two writers of one
+        /// leaves a truncated file, nor a temporary one. Each write has its own temporary file, so two writers of one
         /// path (overlapping runs) never touch each other's: the last to move its file into place wins. While a reader
         /// or another writer holds <paramref name="path"/>, the move is retried for a few seconds before failing.
+        /// A process killed while writing leaves its temporary file: the first write into that folder by a later
+        /// process removes it once it is an hour old.
         /// </summary>
         public static void Write(string path, Action<Stream> write) => Write(path, write, DefaultRetryDelays);
 
         internal static void Write(string path, Action<Stream> write, TimeSpan[] retryDelays)
         {
-            RemoveAbandoned(path);
-            // Next to the target, so that the move stays on one volume and is a rename. Short, so that a path that fits
-            // in MAX_PATH still does with the suffix; eight hex digits are enough to tell overlapping writers apart.
+            // Next to the target, so that the move stays on one volume and is a rename. Short, as paths are limited to
+            // 260 characters; eight hex digits are enough to tell overlapping writers apart.
             var temporary = $"{path}.{Guid.NewGuid().ToString("N").Substring(0, 8)}.tmp";
+            var created = false;
             try
             {
                 using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
+                    created = true;
                     write(stream);
                 }
 
@@ -44,18 +54,25 @@ namespace Empower2Asm.Core.IO
             }
             finally
             {
-                TryDelete(temporary);
+                // Only a file this write created: a name drawn twice belongs to the other writer.
+                if (created)
+                {
+                    TryDelete(temporary);
+                }
             }
+
+            RemoveAbandoned(path);
         }
 
         private static void MoveIntoPlace(string temporary, string path, TimeSpan[] retryDelays)
         {
             for (var attempt = 0; ; attempt++)
             {
+                // Checked on every attempt: another writer may have created the file, or removed it.
+                var replacing = File.Exists(path);
                 try
                 {
-                    // Checked on every attempt: another writer may have created the file, or removed it.
-                    if (File.Exists(path))
+                    if (replacing)
                     {
                         File.Replace(temporary, path, null);
                     }
@@ -68,9 +85,9 @@ namespace Empower2Asm.Core.IO
                 }
                 catch (Exception e) when (IsTransient(e, temporary) && attempt < retryDelays.Length)
                 {
-                    // A replace that failed may already have removed the target: then the new file is moved into place
-                    // at once, so that readers are left without a document for as short a time as possible.
-                    if (File.Exists(path))
+                    // A replace that failed may have removed the target: then the new file is moved into place at once,
+                    // so that readers are left without a document for as short a time as possible.
+                    if (!(replacing && !File.Exists(path)))
                     {
                         Thread.Sleep(retryDelays[attempt]);
                     }
@@ -92,29 +109,45 @@ namespace Empower2Asm.Core.IO
             (e is IOException && !(e is FileNotFoundException) && !(e is DirectoryNotFoundException) &&
              !(e is PathTooLongException));
 
-        // The temporary files of earlier writes of this path whose process was killed, including those named
-        // "<path>.tmp" by earlier versions.
+        // The temporary files of killed writes in the folder of a document just written, including those named
+        // "<path>.tmp" by earlier versions. Their age is measured against that document's time, not this machine's
+        // clock, so that a file share whose clock differs never makes a running write's file look abandoned. Best
+        // effort: a folder that can't be listed keeps its files, and the write has succeeded anyway.
         private static void RemoveAbandoned(string path)
         {
-            var folder = Path.GetDirectoryName(path);
-            if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
+            try
             {
-                return;
-            }
-
-            foreach (var file in Directory.EnumerateFiles(folder, Path.GetFileName(path) + ".*"))
-            {
-                // Filtered here too: a Windows wildcard ending in a three-letter extension also matches longer ones.
-                if (file.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) &&
-                    DateTime.UtcNow - File.GetLastWriteTimeUtc(file) > Abandoned)
+                var folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
+                if (!Cleaned.TryAdd(folder, true))
                 {
-                    TryDelete(file);
+                    return;
                 }
+
+                var now = File.GetLastWriteTimeUtc(path);
+                foreach (var file in Directory.EnumerateFiles(folder, "*.tmp"))
+                {
+                    if (IsTemporary(file) && now - File.GetLastWriteTimeUtc(file) > Abandoned)
+                    {
+                        TryDelete(file);
+                    }
+                }
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
             }
         }
 
+        // "<path>.<8 hex digits>.tmp", or "<path>.tmp" where <path> is in the folder (written by earlier versions). The
+        // regular expression also rules out the longer extensions a Windows wildcard such as "*.tmp" matches.
+        private static bool IsTemporary(string file) =>
+            TemporaryName.IsMatch(Path.GetFileName(file)) ||
+            (file.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && File.Exists(file.Substring(0, file.Length - 4)));
+
+        private static readonly Regex TemporaryName =
+            new Regex(@"^.+\.[0-9a-f]{8}\.tmp$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
         // Never hides the failure being reported, nor fails a write that succeeded: a file left behind is removed by a
-        // later write of the same path.
+        // later process.
         private static void TryDelete(string file)
         {
             try

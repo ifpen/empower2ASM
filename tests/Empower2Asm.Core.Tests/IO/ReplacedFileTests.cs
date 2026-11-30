@@ -100,26 +100,30 @@ namespace Empower2Asm.Core.Tests.IO
         }
 
         [Fact]
-        public void A_write_removes_the_abandoned_temporary_files_of_the_same_document_only()
+        public void The_first_write_into_a_folder_removes_its_abandoned_temporary_files_only()
         {
+            var other = Path.Combine(_folder, "1002.json");
+            File.WriteAllText(other, "written");
             var abandoned = _path + ".0badf00d.tmp";
-            var legacy = _path + ".tmp";
+            var otherAbandoned = other + ".0badf00d.tmp";
+            var legacy = other + ".tmp";
             var recent = _path + ".1234abcd.tmp";
-            var otherDocument = Path.Combine(_folder, "1002.json.0badf00d.tmp");
-            foreach (var file in new[] { abandoned, legacy, recent, otherDocument })
+            var notOurs = Path.Combine(_folder, "notes.tmp");
+            var longerExtension = Path.Combine(_folder, "1003.json.0badf00d.tmpx");
+            foreach (var file in new[] { abandoned, otherAbandoned, legacy, recent, notOurs, longerExtension })
             {
                 File.WriteAllText(file, "half");
             }
 
             var old = DateTime.UtcNow - ReplacedFile.Abandoned - TimeSpan.FromMinutes(1);
-            foreach (var file in new[] { abandoned, legacy, otherDocument })
+            foreach (var file in new[] { abandoned, otherAbandoned, legacy, notOurs, longerExtension })
             {
                 File.SetLastWriteTimeUtc(file, old);
             }
 
             ReplacedFile.Write(_path, stream => Write(stream, "new"));
 
-            Assert.Equal(new[] { _path, recent, otherDocument }.OrderBy(f => f),
+            Assert.Equal(new[] { _path, other, recent, notOurs, longerExtension }.OrderBy(f => f),
                 Directory.GetFiles(_folder).OrderBy(f => f));
         }
 
