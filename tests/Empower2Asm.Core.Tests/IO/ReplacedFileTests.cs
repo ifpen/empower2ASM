@@ -99,6 +99,50 @@ namespace Empower2Asm.Core.Tests.IO
             Assert.Equal(new[] { _path }, Directory.GetFiles(_folder));
         }
 
+        [Fact]
+        public void A_write_removes_the_abandoned_temporary_files_of_the_same_document_only()
+        {
+            var abandoned = _path + ".0badf00d.tmp";
+            var legacy = _path + ".tmp";
+            var recent = _path + ".1234abcd.tmp";
+            var otherDocument = Path.Combine(_folder, "1002.json.0badf00d.tmp");
+            foreach (var file in new[] { abandoned, legacy, recent, otherDocument })
+            {
+                File.WriteAllText(file, "half");
+            }
+
+            var old = DateTime.UtcNow - ReplacedFile.Abandoned - TimeSpan.FromMinutes(1);
+            foreach (var file in new[] { abandoned, legacy, otherDocument })
+            {
+                File.SetLastWriteTimeUtc(file, old);
+            }
+
+            ReplacedFile.Write(_path, stream => Write(stream, "new"));
+
+            Assert.Equal(new[] { _path, recent, otherDocument }.OrderBy(f => f),
+                Directory.GetFiles(_folder).OrderBy(f => f));
+        }
+
+        [Fact]
+        public void A_read_only_target_is_retried_then_fails_the_write()
+        {
+            File.WriteAllText(_path, "previous");
+            File.SetAttributes(_path, FileAttributes.ReadOnly);
+            try
+            {
+                var error = Assert.Throws<IOException>(() => ReplacedFile.Write(_path, stream => Write(stream, "new"),
+                    new[] { TimeSpan.FromMilliseconds(10) }));
+
+                Assert.IsType<UnauthorizedAccessException>(error.InnerException);
+                Assert.Equal("previous", File.ReadAllText(_path));
+                Assert.Equal(new[] { _path }, Directory.GetFiles(_folder));
+            }
+            finally
+            {
+                File.SetAttributes(_path, FileAttributes.Normal);
+            }
+        }
+
         private static void Write(Stream stream, string text)
         {
             var bytes = Encoding.UTF8.GetBytes(text);
