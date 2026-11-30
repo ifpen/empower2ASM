@@ -2,7 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Threading.Tasks;
+using System.Threading;
 using Empower2Asm.Core.IO;
 using Xunit;
 
@@ -46,22 +46,33 @@ namespace Empower2Asm.Core.Tests.IO
         }
 
         [Fact]
-        public async Task A_reader_holding_the_file_is_waited_for()
+        public void A_reader_holding_the_file_is_waited_for()
         {
             File.WriteAllText(_path, "previous");
-            Task writing;
+            Exception? failure = null;
+            // A thread of its own, and no await: with tests running in parallel, the thread pool can be slow enough to
+            // start a task or resume an await that the write's retries would all be spent in the meantime.
+            var writer = new Thread(() =>
+            {
+                try
+                {
+                    ReplacedFile.Write(_path, stream => Write(stream, "new"),
+                        Enumerable.Repeat(TimeSpan.FromMilliseconds(50), 400).ToArray());
+                }
+                catch (Exception e)
+                {
+                    failure = e;
+                }
+            });
             using (File.OpenRead(_path))
             {
-                writing = Task.Run(() => ReplacedFile.Write(_path, stream => Write(stream, "new"),
-                    Enumerable.Repeat(TimeSpan.FromMilliseconds(50), 100).ToArray()));
-
-                await Task.Delay(TimeSpan.FromMilliseconds(300));
-                Assert.False(writing.IsCompleted, "The write did not wait for the reader.");
+                writer.Start();
+                Thread.Sleep(TimeSpan.FromMilliseconds(300));
+                Assert.True(writer.IsAlive, $"The write did not wait for the reader: {failure?.ToString() ?? "it succeeded"}.");
             }
 
-            var finished = await Task.WhenAny(writing, Task.Delay(TimeSpan.FromSeconds(10)));
-            Assert.True(finished == writing, "The write did not finish once the reader was done.");
-            await writing;
+            Assert.True(writer.Join(TimeSpan.FromSeconds(20)), "The write did not finish once the reader was done.");
+            Assert.Null(failure);
             Assert.Equal("new", File.ReadAllText(_path));
             Assert.Equal(new[] { _path }, Directory.GetFiles(_folder));
         }
