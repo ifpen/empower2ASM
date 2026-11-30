@@ -167,7 +167,7 @@ Every command logs in to Empower as export does, and takes:
                 catch (Exception e)
                 {
                     failed++;
-                    Console.Error.WriteLine($"{key} FAILED: {Core.Exporting.Exporter.OneLine(e.Message)}");
+                    Console.Error.WriteLine($"{key} FAILED: {Core.Exporting.Exporter.Describe(e)}");
                 }
             }
 

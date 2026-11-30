@@ -104,26 +104,27 @@ namespace Empower2Asm.Core.Tests.IO
         {
             var other = Path.Combine(_folder, "1002.json");
             File.WriteAllText(other, "written");
-            var abandoned = _path + ".0badf00d.tmp";
-            var otherAbandoned = other + ".0badf00d.tmp";
+            var abandoned = _path + ".f00d.tmp";
+            var otherAbandoned = other + ".f00d.tmp";
             var legacy = other + ".tmp";
-            var recent = _path + ".1234abcd.tmp";
+            var recent = _path + ".12ab.tmp";
             var notOurs = Path.Combine(_folder, "notes.tmp");
-            var longerExtension = Path.Combine(_folder, "1003.json.0badf00d.tmpx");
-            foreach (var file in new[] { abandoned, otherAbandoned, legacy, recent, notOurs, longerExtension })
+            var dated = Path.Combine(_folder, "export.20261130.tmp");
+            var longerExtension = Path.Combine(_folder, "1003.json.f00d.tmpx");
+            foreach (var file in new[] { abandoned, otherAbandoned, legacy, recent, notOurs, dated, longerExtension })
             {
                 File.WriteAllText(file, "half");
             }
 
             var old = DateTime.UtcNow - ReplacedFile.Abandoned - TimeSpan.FromMinutes(1);
-            foreach (var file in new[] { abandoned, otherAbandoned, legacy, notOurs, longerExtension })
+            foreach (var file in new[] { abandoned, otherAbandoned, legacy, notOurs, dated, longerExtension })
             {
                 File.SetLastWriteTimeUtc(file, old);
             }
 
             ReplacedFile.Write(_path, stream => Write(stream, "new"));
 
-            Assert.Equal(new[] { _path, other, recent, notOurs, longerExtension }.OrderBy(f => f),
+            Assert.Equal(new[] { _path, other, recent, notOurs, dated, longerExtension }.OrderBy(f => f),
                 Directory.GetFiles(_folder).OrderBy(f => f));
         }
 

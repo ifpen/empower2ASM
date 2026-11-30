@@ -39,8 +39,15 @@ namespace Empower2Asm.Core.IO
         internal static void Write(string path, Action<Stream> write, TimeSpan[] retryDelays)
         {
             // Next to the target, so that the move stays on one volume and is a rename. Short, as paths are limited to
-            // 260 characters; eight hex digits are enough to tell overlapping writers apart.
-            var temporary = $"{path}.{Guid.NewGuid().ToString("N").Substring(0, 8)}.tmp";
+            // 260 characters: four hex digits tell overlapping writers apart, and should two draw the same name, the
+            // second fails to create it rather than touch the first's.
+            string temporary;
+            do
+            {
+                temporary = $"{path}.{Guid.NewGuid().ToString("N").Substring(0, 4)}.tmp";
+            }
+            while (File.Exists(temporary));
+
             var created = false;
             try
             {
@@ -94,9 +101,30 @@ namespace Empower2Asm.Core.IO
                 }
                 catch (Exception e) when (IsTransient(e, temporary))
                 {
+                    // The last replace may have removed the target too: the new content then takes its place rather than
+                    // be deleted with the temporary file, which would leave no document at all.
+                    if (replacing && !File.Exists(path) && TryMove(temporary, path))
+                    {
+                        return;
+                    }
+
                     // The cause (usually another process using the file) is the inner exception, which the run log shows.
-                    throw new IOException($"'{path}' could not be replaced after {retryDelays.Length + 1} attempts.", e);
+                    throw new IOException(
+                        $"'{path}' could not be moved into place after {retryDelays.Length + 1} attempts.", e);
                 }
+            }
+        }
+
+        private static bool TryMove(string temporary, string path)
+        {
+            try
+            {
+                File.Move(temporary, path);
+                return true;
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                return false;
             }
         }
 
@@ -118,7 +146,7 @@ namespace Empower2Asm.Core.IO
             try
             {
                 var folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
-                if (!Cleaned.TryAdd(folder, true))
+                if (Cleaned.ContainsKey(folder))
                 {
                     return;
                 }
@@ -131,20 +159,24 @@ namespace Empower2Asm.Core.IO
                         TryDelete(file);
                     }
                 }
+
+                // Only once the folder could be listed: after a failure, the next write into it tries again.
+                Cleaned.TryAdd(folder, true);
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
             }
         }
 
-        // "<path>.<8 hex digits>.tmp", or "<path>.tmp" where <path> is in the folder (written by earlier versions). The
-        // regular expression also rules out the longer extensions a Windows wildcard such as "*.tmp" matches.
+        // "<document>.json.<4 hex digits>.tmp", the only documents written being JSON, or "<path>.tmp" where <path> is in
+        // the folder (written by earlier versions). The regular expression also rules out the longer extensions a Windows
+        // wildcard such as "*.tmp" matches.
         private static bool IsTemporary(string file) =>
             TemporaryName.IsMatch(Path.GetFileName(file)) ||
             (file.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && File.Exists(file.Substring(0, file.Length - 4)));
 
         private static readonly Regex TemporaryName =
-            new Regex(@"^.+\.[0-9a-f]{8}\.tmp$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            new Regex(@"^.+\.json\.[0-9a-f]{4}\.tmp$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         // Never hides the failure being reported, nor fails a write that succeeded: a file left behind is removed by a
         // later process.
