@@ -12,7 +12,9 @@ namespace Empower2Asm.Core.Mapping
 
         /// <summary>
         /// The decimal a double held for one was converted from, trailing zeros dropped: .NET Framework converts a double
-        /// to its 15 first significant digits, more than any <see cref="Scaled"/> value has.
+        /// to its 15 first significant digits. That is exact for a chromatogram's <see cref="Scaled"/> values, a float's 7
+        /// digits times a detector's or a time's factor (1000, 60, 0.001), but not for every factor: a pressure in psi
+        /// scales to up to 16 digits, which is why Diagnostic Traces are held as decimals, never as doubles.
         /// </summary>
         public static decimal Decimal(double value) =>
             (decimal)value / 1.0000000000000000000000000000m;

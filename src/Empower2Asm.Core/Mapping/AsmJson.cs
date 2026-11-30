@@ -117,8 +117,6 @@ namespace Empower2Asm.Core.Mapping
                 // Keep units such as "µm" readable.
                 Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
             };
-            // Ahead of the package's own converter for a chromatogram's data: STJ takes the first converter for a type.
-            options.Converters.Add(new DecimalChromatogramData());
             CommonsJsonConverters.AddTo(options);
 
             // The HPLC package has no equivalent of CommonsJsonConverters: register its model converters directly,
@@ -136,6 +134,9 @@ namespace Empower2Asm.Core.Mapping
                 options.Converters.Add(converter);
             }
 
+            // Ahead of every converter the packages registered, wherever they put theirs: STJ takes the first converter
+            // for a type.
+            options.Converters.Insert(0, new DecimalChromatogramData());
             return options;
         }
 
