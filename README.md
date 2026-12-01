@@ -87,7 +87,7 @@ Planned seams:
 - **Sample Resolver** ([#11](https://github.com/ifpen/empower2ASM/issues/11)): turns an Injection into its Sample Identifier, and optionally its Dilution Factor, for example by asking a LIMS.
 - **Peak naming** ([#30](https://github.com/ifpen/empower2ASM/issues/30)): gives each peak a standard name; Empower's own name is kept in the peak's custom information.
 
-Whatever a Site Extension returns is written as given: the converter has no policy of its own about which value wins. It does refuse values that cannot be true of any sample, such as a blank Sample Identifier or a Dilution Factor that is not positive, whether they come from Empower or from a Site Extension: such an Injection fails instead of being written (see [ADR 0003](docs/adr/0003-core-refuses-invalid-values.md)).
+Whatever a Site Extension returns is written as given: the converter has no policy of its own about which value wins. It does refuse a blank Sample Identifier, whether it comes from Empower or from a Site Extension: such an Injection fails instead of being written (see [ADR 0003](docs/adr/0003-core-refuses-invalid-values.md)).
 
 ## Writing a Site Extension
 
@@ -140,7 +140,7 @@ var document = InjectionMapper.Map(injection, siteExtension);
 ### Rules every Site Extension follows
 
 - **Written as given.** What a rule returns is written without reformatting (no trimming) and without falling back on Empower's value. Choosing between Empower's value and the site's own is the rule's job: in the example, falling back to the Sample Name.
-- **Invalid values fail the Injection.** A blank Sample Identifier, or a Dilution Factor that is zero, negative, NaN or infinite, fails the Injection instead of being written, whether it comes from a rule or from Empower ([ADR 0003](docs/adr/0003-core-refuses-invalid-values.md)). The default Sample Resolver therefore fails an Injection with a blank Sample Name.
+- **A blank Sample Identifier fails the Injection** instead of being written ([ADR 0003](docs/adr/0003-core-refuses-invalid-values.md)). The default Sample Resolver therefore fails an Injection with a blank Sample Name. A Dilution Factor is a positive number.
 - **Throwing fails the Injection.** Throw when the sample can't be resolved now, for example because the LIMS is unavailable. The converter fails that Injection only, with an `InvalidOperationException` naming it and the rule's exception as inner exception. An unattended export carries on and exits non-zero, and a later export covering that Injection converts it.
 - **Thread-safe and synchronous.** Several Injections may be mapped at once, so a rule may be called concurrently from several threads. It blocks until it has its answer.
 - **Test it on recorded snapshots.** Test the rule directly, then once through `InjectionMapper.Map`, as the example does. On .NET Framework 4.8, declaring your own C# `record` needs an `IsExternalInit` polyfill in your assembly; plain classes don't.
@@ -163,7 +163,7 @@ empower2asm export --all-projects --from -7d --to 0d --output D:\asm --database 
 | `--credential <target>` | The Empower login, as for [every command](#reading-empower). |
 | `--log <file>` | Appends the log to this file instead of a new file per Export Run in `<output>/logs/`. Schema errors are appended beside it (see [Schema validation](#schema-validation)). |
 
-**Failures.** An Injection that fails (Empower error, unknown unit, invalid value, see [Invalid values](#invalid-values), a date whose time zone can't be read, see [Dates and time zones](#dates-and-time-zones), a document not valid against the schema, see [Schema validation](#schema-validation)) or a Project that fails (login, search, a `--project` that names no Project or two Projects differing only in case, a name that can't be a folder, including `logs`, or whose folder a Project differing only in case already uses) is logged and skipped, and the Export Run carries on. Every line of the log is timestamped: one line per Injection (`OK` with the document written, or `FAILED` with the reason, and how long it took), the mapper's warnings, and a final summary.
+**Failures.** An Injection that fails (Empower error, unknown unit, invalid value, see [Invalid values](#invalid-values), a date whose time zone can't be read, see [Dates and time zones](#dates-and-time-zones), a document not valid against the schema, see [Schema validation](#schema-validation)) or a Project that fails (login, search, a `--project` that names no Project) is logged and skipped, and the Export Run carries on. Every line of the log is timestamped: one line per Injection (`OK` with the document written, or `FAILED` with the reason, and how long it took), the mapper's warnings, and a final summary.
 
 **Exporting again.** A consumer recognises an Injection by its injection identifier, `<database>/<Project>/<InjectionId>`, also written as the `ASM file identifier`: a document with the same identifier but other content replaces the earlier one. Empower gives no name of its own for the database, so the identifier names it by `--database`, in upper case: `mydb.world` and `MYDB.world` give one identifier. Every Export Run feeding one consumer reaches the database through the same Oracle service name (`MYDB` and `MYDB.world` are two names). The identifier spells the Project as Empower does, however `--project` was typed. Exported again by the same converter, from any machine, the same Injection is written as the same bytes (the machine's time zone plays no part, see [Dates and time zones](#dates-and-time-zones)). Its document changes when Empower's data for it change, such as a new Result after reprocessing, and when the converter changes: `ASM converter version` gives its version and commit.
 
@@ -171,15 +171,9 @@ empower2asm export --all-projects --from -7d --to 0d --output D:\asm --database 
 
 #### Invalid values
 
-The converter writes only values that can be true of a sample, whether they come from Empower or from a Site Extension ([ADR 0003](docs/adr/0003-core-refuses-invalid-values.md)). An Injection holding any other value fails, with a log line naming the value, even when the document could leave that value out:
+An Injection whose Sample Identifier is blank, whether it comes from Empower or from a Site Extension, fails with a log line saying so ([ADR 0003](docs/adr/0003-core-refuses-invalid-values.md)).
 
-- a blank Sample Identifier;
-- a number that is NaN or infinite (in a chromatogram, the spectra, a Peak, a Result);
-- a Dilution Factor that is zero or negative;
-- a detector's sampling rate that is zero or negative;
-- a negative injection volume.
-
-An injection volume of zero is valid: it is a run that injects nothing, such as a system or test run (a dwell-volume test, a shutdown run). Such an Injection is converted like any other, with an injection volume of 0 mm³; its Peaks have no Concentration (see [Warnings](#warnings)).
+An injection volume of zero is valid: it is a run that injects nothing, such as a system or test run (a dwell-volume test, a shutdown run). Such an Injection is converted like any other, with an injection volume of 0 mm³.
 
 #### Schema validation
 
@@ -205,17 +199,11 @@ Empower gives every date as its own wall-clock time, followed by the abbreviatio
 
 An Injection is written even when something is left out of its document; a warning line in the log says what and why, and the final summary counts these Injections: `12 converted (3 with warnings), 0 Injection(s) failed, 0 Project(s) failed.` A Result processed from a Channel that has no Measurement (such as a pressure) is left out with a warning naming the Result and its Channel.
 
-Empower's Concentration is a Peak's Amount per µL injected. It is written, in the Amount's unit per µL (`µg/µL`, `nmol/µL`), when the Amount is a mass or an amount of substance (`kg`, `g`, `mg`, `µg`, `ng`, `pg`, `fg`, `mol`, `mmol`, `µmol`, `nmol`, `pmol`, `fmol`) and the Concentration times the injection volume is the Amount. A processing method calibrated in a concentration or a fraction (`g/L`, `%`) already gives the sample's concentration as its Amount: the Amount is written, and the Concentration has no meaning of its own. Three cases give a Concentration warning, one line per Result:
+Empower's Concentration is a Peak's Amount per µL injected. It is written, in the Amount's unit per µL (`µg/µL`, `nmol/µL`), when the Amount is a mass or an amount of substance (`kg`, `g`, `mg`, `µg`, `ng`, `pg`, `fg`, `mol`, `mmol`, `µmol`, `nmol`, `pmol`, `fmol`). A processing method calibrated in a concentration or a fraction (`g/L`, `%`) already gives the sample's concentration as its Amount: the Amount is written, and the Concentration has no meaning of its own. Peaks that Empower gives a Concentration but no Amount give one warning line per Result:
 
 ```
-DB/Project/101 warning: concentration-left-out result=202 reason=amount-mismatch peaks="3 Impurity B; 4 Impurity C"
+DB/Project/101 warning: concentration-left-out result=202 reason=no-amount peaks="3 Impurity B; 4 Impurity C"
 ```
-
-| `reason` | Meaning |
-| --- | --- |
-| `no-amount` | Empower gives these Peaks a Concentration but no Amount. |
-| `amount-mismatch` | The Concentration times the Injection's volume is not the Amount, as when the processing used another injection volume. |
-| `nothing-injected` | The Injection's volume is zero: a run that injects nothing has no amount per µL injected. |
 
 ### Example deployment: a scheduled Export Run
 

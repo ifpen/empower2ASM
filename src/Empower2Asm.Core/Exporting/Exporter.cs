@@ -19,7 +19,7 @@ namespace Empower2Asm.Core.Exporting
     /// </summary>
     public sealed class Exporter
     {
-        /// <summary>The folder under the output that holds each run's log by default; no Project may use it.</summary>
+        /// <summary>The folder under the output that holds each run's log by default.</summary>
         public const string LogFolderName = "logs";
 
         private readonly IEmpowerSource _source;
@@ -60,8 +60,8 @@ namespace Empower2Asm.Core.Exporting
             // Named Projects are looked up among Empower's on the first one, so that a listing failure fails each of
             // them, as a login failure does.
             IReadOnlyList<string>? listed = projects == null ? _source.ListProjects() : null;
-            // Each Project exported so far, by its folder: Windows folder names ignore case.
-            var folders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            // A Project named twice, in any case, is exported once.
+            var exported = new HashSet<string>(StringComparer.Ordinal);
             foreach (var named in projects ?? listed!)
             {
                 var project = named;
@@ -74,20 +74,11 @@ namespace Empower2Asm.Core.Exporting
                         project = AsEmpowerSpellsIt(named, listed);
                     }
 
-                    if (folders.TryGetValue(project, out var earlier))
+                    if (!exported.Add(project))
                     {
-                        if (earlier == project)
-                        {
-                            continue;
-                        }
-
-                        throw new InvalidOperationException(
-                            $"its folder would be Project '{earlier}''s, as Windows folder names ignore case.");
+                        continue;
                     }
 
-                    folders.Add(project, project);
-
-                    CheckFolderName(project);
                     keys = _source.FindInjections(project, query);
                 }
                 catch (Exception e)
@@ -206,63 +197,18 @@ namespace Empower2Asm.Core.Exporting
 
         /// <summary>
         /// A named Project as Empower spells it, so that the injection identifier and the folder don't depend on the
-        /// case it was typed in. Typed exactly, it is that Project even when another differs from it only in case.
+        /// case it was typed in.
         /// </summary>
-        private static string AsEmpowerSpellsIt(string project, IReadOnlyList<string> visible)
-        {
-            if (visible.Contains(project, StringComparer.Ordinal))
-            {
-                return project;
-            }
-
-            var matches = visible.Where(p => string.Equals(p, project, StringComparison.OrdinalIgnoreCase)).ToList();
-            if (matches.Count == 0)
-            {
-                throw new InvalidOperationException("Empower has no such Project, or this user can't see it.");
-            }
-
-            if (matches.Count > 1)
-            {
-                throw new InvalidOperationException(
-                    $"it matches several Projects regardless of case: {string.Join(", ", matches.Select(m => $"'{m}'"))}.");
-            }
-
-            return matches[0];
-        }
+        private static string AsEmpowerSpellsIt(string project, IReadOnlyList<string> visible) =>
+            visible.FirstOrDefault(p => string.Equals(p, project, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidOperationException("Empower has no such Project, or this user can't see it.");
 
         /// <summary>
-        /// A Project's documents go in a folder named after it, unchanged: substituting characters could put two
-        /// Projects in one folder. A sub-Project, <c>Parent\Child</c>, goes in a folder under its parent's.
+        /// A Project's documents go in a folder named after it, unchanged. A sub-Project, <c>Parent\Child</c>, goes in a
+        /// folder under its parent's.
         /// </summary>
         private string ProjectFolder(string project) =>
             Path.Combine(new[] { _output }.Concat(project.Split('\\')).ToArray());
-
-        /// <summary>A name Windows can't hold as folders, or whose folder would be the log folder, fails the Project.</summary>
-        private static void CheckFolderName(string project)
-        {
-            var segments = project.Split('\\');
-            if (string.Equals(segments[0], LogFolderName, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException(
-                    $"its folder would be the output's log folder, '{LogFolderName}'. Export it with --log naming another log file.");
-            }
-
-            if (segments.Any(s => s.Length == 0
-                || s.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
-                || s.EndsWith(".", StringComparison.Ordinal)
-                || s.EndsWith(" ", StringComparison.Ordinal)
-                || ReservedDeviceNames.Contains(s.Split('.')[0].ToUpperInvariant())))
-            {
-                throw new InvalidOperationException("its name can't be a Windows folder name.");
-            }
-        }
-
-        private static readonly HashSet<string> ReservedDeviceNames = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "CON", "PRN", "AUX", "NUL",
-            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-        };
 
         /// <summary>
         /// Why something failed, on one log line whatever the messages hold: the message, and the inner exception's type
@@ -271,11 +217,9 @@ namespace Empower2Asm.Core.Exporting
         public static string Describe(Exception e) =>
             OneLine(e.InnerException == null ? e.Message : $"{e.Message} ({e.InnerException.GetType().Name}: {e.InnerException.Message})");
 
-        /// <summary>
-        /// The text on one log line: every line break (Unicode's too) and the blanks around it become one space.
-        /// </summary>
+        /// <summary>The text on one log line: every line break and the blanks around it become one space.</summary>
         public static string OneLine(string text) =>
-            string.Join(" ", text.Split(new[] { '\r', '\n', (char)0x85, (char)0x2028, (char)0x2029 })
+            string.Join(" ", text.Split('\r', '\n')
                 .Select(part => part.Trim())
                 .Where(part => part.Length > 0));
 

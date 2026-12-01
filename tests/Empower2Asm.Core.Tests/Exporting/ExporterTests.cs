@@ -72,46 +72,6 @@ namespace Empower2Asm.Core.Tests.Exporting
         }
 
         [Fact]
-        public void A_named_Project_that_matches_two_Projects_regardless_of_case_fails()
-        {
-            _source.Add("Alpha", 1, At(1));
-            _source.Add("ALPHA", 2, At(1));
-
-            var summary = Export(new[] { "alpha" }, Day);
-
-            Assert.False(Directory.Exists(_output));
-            Assert.Equal(new[] { "alpha" }, summary.FailedProjects);
-            Assert.Contains(_log, line => line.Contains("Project 'alpha' FAILED") && line.Contains("'ALPHA', 'Alpha'"));
-        }
-
-        [Fact]
-        public void A_named_Project_spelled_exactly_as_Empower_does_is_exported_beside_one_differing_only_in_case()
-        {
-            _source.Add("Alpha", 1, At(1));
-            _source.Add("ALPHA", 2, At(1));
-
-            var summary = Export(new[] { "Alpha" }, Day);
-
-            Assert.Equal(new[] { @"Alpha\1.json" }, WrittenFiles());
-            Assert.True(summary.Succeeded);
-        }
-
-        [Fact]
-        public void Of_two_Projects_differing_only_in_case_the_second_fails_as_its_folder_is_the_first_ones()
-        {
-            _source.Add("ALPHA", 1, At(1), sampleName: "Upper");
-            _source.Add("Alpha", 1, At(1), sampleName: "Mixed");
-            _source.Add("Beta", 1, At(1));
-
-            var summary = Export(null, Day);
-
-            Assert.Equal(new[] { @"ALPHA\1.json", @"Beta\1.json" }, WrittenFiles());
-            Assert.Contains("\"Upper\"", File.ReadAllText(Path.Combine(_output, "ALPHA", "1.json")));
-            Assert.Equal(new[] { "Alpha" }, summary.FailedProjects);
-            Assert.Contains(_log, line => line.Contains("Project 'Alpha' FAILED") && line.Contains("Project 'ALPHA'"));
-        }
-
-        [Fact]
         public void A_Project_named_twice_in_different_cases_is_exported_once()
         {
             _source.Add("Alpha", 1, At(1));
@@ -184,7 +144,7 @@ namespace Empower2Asm.Core.Tests.Exporting
         [Fact]
         public void One_line_joins_every_line_break_and_blank_line_with_a_single_space()
         {
-            var text = "Error" + (char)0x2028 + "  " + Environment.NewLine + "   " + Environment.NewLine + " Detail" + (char)0x85 + "End";
+            var text = "Error  " + Environment.NewLine + "   " + Environment.NewLine + " Detail\nEnd";
 
             Assert.Equal("Error Detail End", Exporter.OneLine(text));
         }
@@ -256,29 +216,6 @@ namespace Empower2Asm.Core.Tests.Exporting
 
             Assert.Equal(new[] { @"Parent\3.json", @"Parent\Child\1.json", @"Parent\logs\2.json" }, WrittenFiles());
             Assert.True(summary.Succeeded);
-        }
-
-        [Theory]
-        [InlineData("logs")]
-        [InlineData("Logs")]
-        [InlineData(@"logs\Child")]
-        [InlineData("A:B")]
-        [InlineData(@"Parent\A:B")]
-        [InlineData("Trailing.")]
-        [InlineData(@"Parent\..")]
-        [InlineData(@"Parent\\Child")]
-        [InlineData("CON")]
-        public void A_Project_that_cannot_be_a_folder_of_its_own_fails(string project)
-        {
-            _source.Add(project, 1, At(1));
-            _source.Add("Alpha", 1, At(1));
-
-            var summary = Export(null, Day);
-
-            Assert.Equal(new[] { @"Alpha\1.json" }, WrittenFiles());
-            Assert.Equal(new[] { project }, summary.FailedProjects);
-            Assert.Empty(summary.FailedInjections);
-            Assert.Contains(_log, line => line.Contains($"Project '{project}' FAILED"));
         }
 
         [Fact]

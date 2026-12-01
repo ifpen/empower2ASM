@@ -40,9 +40,8 @@ namespace Empower2Asm.Core.Mapping
         /// Detector Channel can be written.
         /// </exception>
         /// <exception cref="ArgumentException">
-        /// The Injection lacks data the schema requires (a PDA Channel's spectra included), or holds an invalid value,
-        /// whether from Empower or from the Site Extension: a blank Sample Identifier, a non-finite number, a Dilution
-        /// Factor or a sampling rate that is not positive, a negative Injection Volume.
+        /// The Injection lacks data the schema requires (a PDA Channel's spectra included), or its Sample Identifier is
+        /// blank.
         /// </exception>
         /// <exception cref="InvalidOperationException">
         /// A Site Extension rule threw; its exception is the inner exception.
@@ -60,17 +59,6 @@ namespace Empower2Asm.Core.Mapping
             {
                 throw new ArgumentException($"Injection {injection.Key} has no Sample Identifier.", nameof(injection));
             }
-
-            // Dilution is a physical process: a Dilution Factor that isn't positive can only come from an error.
-            if (sample.DilutionFactor is double dilution && !(dilution > 0 && !double.IsInfinity(dilution)))
-            {
-                throw new ArgumentException(
-                    $"Injection {injection.Key}: the Sample Resolver gave a Dilution Factor of {dilution.ToString(CultureInfo.InvariantCulture)}, " +
-                    "which is not a positive number.", nameof(injection));
-            }
-
-            // Checked before any Result is mapped: an invalid volume would first show as Concentration warnings.
-            InjectionVolume(injection);
 
             // A PDA Channel is told by Empower's 3D mark before any unit is looked at: whatever its unit, it is never an
             // Auxiliary Channel.
@@ -146,9 +134,7 @@ namespace Empower2Asm.Core.Mapping
             if (IsPda(channel))
             {
                 var cube = channel.Spectra
-                    ?? throw new ArgumentException(
-                        $"Injection {injection.Key}: the PDA Channel {channel.ChannelId} has no spectra (a snapshot " +
-                        "recorded before PDA spectra were written lacks them: record it again).");
+                    ?? throw new ArgumentException($"Injection {injection.Key}: the PDA Channel {channel.ChannelId} has no spectra.");
                 var streamed = MapSpectra(injection.Key, channel, cube);
                 spectra.Add(streamed.Spectra);
                 spectraCube = streamed.Cube;
@@ -191,8 +177,7 @@ namespace Empower2Asm.Core.Mapping
                 ?? converter.GetName().Version.ToString();
             return new DataSystemDocument(
                 aSMFileIdentifier: InjectionIdentifier(injection.Key),
-                // Empty when reading the local Empower service rather than a named database.
-                dataSystemInstanceIdentifier: Text(injection.Key.Database) ?? Unknown,
+                dataSystemInstanceIdentifier: injection.Key.Database,
                 databasePrimaryKey: injection.Key.InjectionId.ToString(CultureInfo.InvariantCulture),
                 softwareName: "Empower",
                 softwareVersion: SoftwareVersion(injection),
@@ -250,16 +235,6 @@ namespace Empower2Asm.Core.Mapping
             var concept = AsmUnits.Signal(unit, key).Concept;
             // A PDA Channel records every wavelength: it has no wavelength or bandwidth of its own.
             var (wavelength, bandwidth) = IsPda(channel) ? (null, null) : ChannelDescription.Read(channel.Description);
-            // A detector that records points samples at some positive rate. The setting is optional in the document, but
-            // a rate that can't be true fails the Injection like any other invalid value (ADR 0003), rather than being
-            // left out: it can only come from an error.
-            if (channel.SamplingRate is Quantity sampling && !(sampling.Value > 0 && !double.IsInfinity(sampling.Value)))
-            {
-                throw new ArgumentException(
-                    $"Injection {key}: Channel {channel.ChannelId.ToString(CultureInfo.InvariantCulture)} has a sampling rate of " +
-                    $"{sampling.Value.ToString(CultureInfo.InvariantCulture)} {sampling.Unit}, which is not a positive number.");
-            }
-
             return new ChromatographyDeviceControlDocument(
                 // Allotrope's name for an ELSD (AFE_0002277), the only place the document says what an intensity in RLU is.
                 deviceType: AsmUnits.IsLightScattering(unit) ? "evaporative light scattering detector" : "detector",
@@ -317,34 +292,19 @@ namespace Empower2Asm.Core.Mapping
                 dataCube: Cube(key, description, trace, (auxiliary.Concept, auxiliary.Unit, auxiliary.Factor)));
         }
 
-        // The Injection Volume, once checked. Zero is true of a run that injects nothing (a system or test run), and is
-        // written as 0, never -0; a negative volume can't be true of any.
-        private static Quantity InjectionVolume(Injection injection)
+        private static HplcInjectionDocument MapInjection(Injection injection)
         {
             var volume = injection.InjectionVolume
                 ?? throw new ArgumentException($"Injection {injection.Key} has no injection volume.", nameof(injection));
-            if (!(volume.Value >= 0 && !double.IsInfinity(volume.Value)))
-            {
-                throw new ArgumentException(
-                    $"Injection {injection.Key} has an injection volume of {volume.Value.ToString(CultureInfo.InvariantCulture)} {volume.Unit}, " +
-                    "which is neither zero nor a positive number.", nameof(injection));
-            }
-
-            return volume.Value == 0 ? volume with { Value = 0 } : volume;
-        }
-
-        private static HplcInjectionDocument MapInjection(Injection injection)
-        {
             return new HplcInjectionDocument(
                 autosamplerInjectionVolumeSettingChromatography: new CubicMillimetersQuantityValue(
-                    AsmUnits.ToCubicMillimeters(InjectionVolume(injection), injection.Key),
+                    AsmUnits.ToCubicMillimeters(volume, injection.Key),
                     unit: CubicMillimetersQuantityValue.UnitEnum.mm3),
                 injectionIdentifier: InjectionIdentifier(injection.Key),
                 injectionTime: injection.Acquired.UtcDateTime);
         }
 
         // The cube of a PDA Channel's spectra, its absorbance values left to the placeholder the returned spectra stand for.
-        // Every value is checked here, so that an Injection that can't be written fails before anything is.
         private static (AsmDatacube Cube, StreamedSpectra Spectra) MapSpectra(InjectionKey key, Channel channel, SpectrumCube cube)
         {
             if (!AsmUnits.IsAbsorbance(cube.ValueUnit))
@@ -355,22 +315,7 @@ namespace Empower2Asm.Core.Mapping
             }
 
             var signal = AsmUnits.Signal(cube.ValueUnit, key);
-
-            if (cube.Values.Length != cube.Times.Length || cube.Values.Any(spectrum => spectrum == null || spectrum.Length != cube.Wavelengths.Length))
-            {
-                throw new ArgumentException(
-                    $"Injection {key}: the spectra of PDA Channel {channel.ChannelId} don't have one value per time and wavelength.");
-            }
-
-            // Beyond decimal's range once in mAU, a value could not be written: it can only come from corruption.
-            var largest = (float)((double)decimal.MaxValue / (double)signal.Factor);
-            foreach (var value in cube.Values.SelectMany(spectrum => spectrum).Where(v => !(Math.Abs(v) < largest)))
-            {
-                throw new ArgumentException($"Injection {key}: the spectra of PDA Channel {channel.ChannelId} contain a {value} value.");
-            }
-
             var spectra = new StreamedSpectra(cube, signal.Factor);
-            var of = $"the spectra of PDA Channel {channel.ChannelId}";
             return (new AsmDatacube(
                 label: "three-dimensional ultraviolet spectrum",
                 cubeStructure: new AsmDatacubeStructure(
@@ -386,8 +331,8 @@ namespace Empower2Asm.Core.Mapping
                 data: new AsmDatacubeData(
                     dimensions: new List<List<object>>
                     {
-                        Scale(cube.Times, AsmUnits.SecondsPer(cube.TimeUnit, key), key, $"the times of {of}").Cast<object>().ToList(),
-                        Scale(cube.Wavelengths, AsmUnits.NanometersPer(cube.WavelengthUnit, key), key, $"the wavelengths of {of}").Cast<object>().ToList(),
+                        Scale(cube.Times, AsmUnits.SecondsPer(cube.TimeUnit, key)).Cast<object>().ToList(),
+                        Scale(cube.Wavelengths, AsmUnits.NanometersPer(cube.WavelengthUnit, key)).Cast<object>().ToList(),
                     },
                     measures: new List<List<object>> { new List<object> { spectra.Placeholder } })), spectra);
         }
@@ -398,7 +343,6 @@ namespace Empower2Asm.Core.Mapping
         {
             const string label = "chromatogram";
             var signal = AsmUnits.Signal(trace.ValueUnit, key);
-            RequireOneValuePerTime(key, trace);
             return new ChromatogramDataCube(
                 label: label,
                 cubeStructure: new ChromatogramDatacubeStructure(
@@ -416,11 +360,11 @@ namespace Empower2Asm.Core.Mapping
                 data: new ChromatogramData(
                     dimensions: new List<List<double>>
                     {
-                        Scale(trace.Times, AsmUnits.SecondsPer(trace.TimeUnit, key), key, $"the times of the {label}").Select(v => (double)v).ToList(),
+                        Scale(trace.Times, AsmUnits.SecondsPer(trace.TimeUnit, key)).Select(v => (double)v).ToList(),
                     },
                     measures: new List<List<double>>
                     {
-                        Scale(trace.Values, signal.Factor, key, $"the values of the {label}").Select(v => (double)v).ToList(),
+                        Scale(trace.Values, signal.Factor).Select(v => (double)v).ToList(),
                     }));
         }
 
@@ -428,7 +372,6 @@ namespace Empower2Asm.Core.Mapping
         private static AsmDatacube Cube(
             InjectionKey key, string label, ChromatogramTrace trace, (string Concept, string Unit, decimal Factor) signal)
         {
-            RequireOneValuePerTime(key, trace);
             var timeFactor = AsmUnits.SecondsPer(trace.TimeUnit, key);
             return new AsmDatacube(
                 label: label,
@@ -442,24 +385,12 @@ namespace Empower2Asm.Core.Mapping
                         new AsmDatacubeComponent(concept: signal.Concept, componentDatatype: AsmDatacubeComponent.ComponentDatatypeEnum.Double, unit: signal.Unit),
                     }),
                 data: new AsmDatacubeData(
-                    dimensions: new List<List<object>> { Scale(trace.Times, timeFactor, key, $"the times of the {label}").Cast<object>().ToList() },
-                    measures: new List<List<object>> { Scale(trace.Values, signal.Factor, key, $"the values of the {label}").Cast<object>().ToList() }));
+                    dimensions: new List<List<object>> { Scale(trace.Times, timeFactor).Cast<object>().ToList() },
+                    measures: new List<List<object>> { Scale(trace.Values, signal.Factor).Cast<object>().ToList() }));
         }
 
-        private static void RequireOneValuePerTime(InjectionKey key, ChromatogramTrace trace)
-        {
-            if (trace.Times.Length != trace.Values.Length)
-            {
-                throw new ArgumentException(
-                    $"Injection {key}: the chromatogram has {trace.Times.Length} times but {trace.Values.Length} values.");
-            }
-        }
-
-        // Every value of an axis or trace, in ASM units; of says which, in the error a non-finite value fails with.
-        private static List<decimal> Scale(float[] values, decimal factor, InjectionKey key, string of) =>
-            values.Select(v => float.IsNaN(v) || float.IsInfinity(v)
-                    ? throw new ArgumentException($"Injection {key}: {of} contain a {v} value.")
-                    : AsmNumbers.Scaled(v, factor))
-                .ToList();
+        // Every value of an axis or trace, in ASM units.
+        private static List<decimal> Scale(float[] values, decimal factor) =>
+            values.Select(v => AsmNumbers.Scaled(v, factor)).ToList();
     }
 }

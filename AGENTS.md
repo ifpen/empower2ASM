@@ -7,6 +7,15 @@
 - Everything is .NET Framework 4.8, x86. Core must never reference the Empower Toolkit.
 - Never commit anything from the Waters Empower Toolkit (`/Toolkit/` is ignored).
 
+## Scope: guard only against what real data holds
+
+Add a check, special case, error message, warning or test for a data problem only when that problem was seen in real data (a database survey, a recorded snapshot, a failed Export Run). If nobody has seen the case, don't handle it, test it or document it: let it fail on its own when it turns up, then handle it from the real case. See ADR 0010.
+
+- When writing code, don't add guards for values that "could" be NaN, negative, empty, out of range or badly encoded unless they have been seen.
+- When reviewing, don't ask for such guards. A finding is worth raising only if it says where the case was seen.
+- When triaging, close an issue that asks for a guard without evidence as not planned (`wontfix`), to be reopened when a real case turns up.
+- Say what a survey of a real database found, without counts or Project names, in the repository and its issues.
+
 ## Agent skills
 
 ### Issue tracker

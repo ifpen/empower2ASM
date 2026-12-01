@@ -74,35 +74,6 @@ namespace Empower2Asm.Core.Tests.Snapshots
         }
 
         [Fact]
-        public void A_snapshot_with_NaN_and_infinite_values_round_trips_unchanged()
-        {
-            var original = Snapshot.Load(Fixture);
-            var injection = original with
-            {
-                InjectionVolume = new Quantity(double.NaN, "µL"),
-                Channels = new[]
-                {
-                    original.Channels[0] with
-                    {
-                        ScaleToMicrovolts = double.PositiveInfinity,
-                        Trace = original.Channels[0].Trace! with
-                        {
-                            Values = new[] { 0f, float.NaN, float.NegativeInfinity, 0.25f, 0f },
-                        },
-                    },
-                },
-            };
-
-            var json = Snapshot.ToJson(injection);
-            var reloaded = Snapshot.FromJson(json);
-
-            Assert.True(double.IsNaN(reloaded.InjectionVolume!.Value));
-            Assert.Equal(double.PositiveInfinity, reloaded.Channels[0].ScaleToMicrovolts);
-            Assert.Equal(injection.Channels[0].Trace!.Values, reloaded.Channels[0].Trace!.Values);
-            Assert.Equal(json, Snapshot.ToJson(reloaded));
-        }
-
-        [Fact]
         public void Save_writes_one_file_per_Injection_under_its_Project()
         {
             var folder = Path.Combine(Path.GetTempPath(), "empower2asm-tests", Guid.NewGuid().ToString("N"));

@@ -19,9 +19,8 @@ namespace Empower2Asm.Core.Sites
     /// <list type="bullet">
     /// <item><b>Written as given.</b> The converter writes what a rule returns without reformatting it (no trimming)
     /// and without falling back on anything: deciding between Empower's value and the site's own is the rule's job.</item>
-    /// <item><b>Invalid values fail the Injection.</b> The converter refuses values that cannot be true of any sample,
-    /// such as a blank Sample Identifier or a Dilution Factor that is not a positive number, whether they come from
-    /// Empower or from a rule (ADR 0003). The Injection then fails instead of being written.</item>
+    /// <item><b>A blank Sample Identifier fails the Injection</b>, whether it comes from Empower or from a rule
+    /// (ADR 0003), instead of being written.</item>
     /// <item><b>Throwing fails the Injection.</b> Any exception a rule throws (its LIMS unavailable, a bug) fails that
     /// Injection only. The converter wraps it in an <see cref="System.InvalidOperationException"/> naming the Injection,
     /// with the rule's exception as inner exception. An unattended export logs it, carries on with the next Injection

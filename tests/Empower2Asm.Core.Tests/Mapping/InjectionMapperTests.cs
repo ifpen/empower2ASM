@@ -140,84 +140,6 @@ namespace Empower2Asm.Core.Tests.Mapping
             Assert.Equal(0, volume.GetProperty("value").GetDouble());
         }
 
-        [Fact]
-        public void A_negative_zero_injection_volume_is_written_as_zero()
-        {
-            var injection = Snapshot.Load(Fixture) with { InjectionVolume = new Quantity(-0.0, "µL") };
-
-            var volume = Measurement(Map(injection)).GetProperty("injection document")
-                .GetProperty("autosampler injection volume setting (chromatography)");
-
-            Assert.DoesNotContain("-", volume.GetProperty("value").GetRawText());
-        }
-
-        [Fact]
-        public void An_invalid_injection_volume_fails_the_Injection_before_any_Concentration_warning()
-        {
-            var injection = WithCaffeine(amount: new Quantity(25, "µg"), concentration: new Quantity(3, "")) with
-            {
-                InjectionVolume = new Quantity(-1, "µL"),
-            };
-            var warnings = new System.Collections.Generic.List<string>();
-
-            Assert.Throws<ArgumentException>(() => InjectionMapper.Map(injection, warn: warnings.Add));
-
-            Assert.Empty(warnings);
-        }
-
-        [Theory]
-        [InlineData(-1, "-1")]
-        [InlineData(double.NaN, "NaN")]
-        [InlineData(double.PositiveInfinity, "Infinity")]
-        public void An_injection_volume_that_is_negative_or_not_finite_fails_the_Injection_by_name(double value, string shown)
-        {
-            var injection = Snapshot.Load(Fixture) with { InjectionVolume = new Quantity(value, "µL") };
-
-            var error = Assert.Throws<ArgumentException>(() => InjectionMapper.Map(injection));
-
-            Assert.Contains("DEMODB/Demo/1001", error.Message);
-            Assert.Contains($"injection volume of {shown} µL", error.Message);
-        }
-
-        [Theory]
-        [InlineData(0, "0")]
-        [InlineData(-5, "-5")]
-        [InlineData(double.NaN, "NaN")]
-        [InlineData(double.PositiveInfinity, "Infinity")]
-        public void A_sampling_rate_that_is_not_a_positive_number_fails_the_Injection_by_name(double value, string shown)
-        {
-            var injection = Snapshot.Load(Fixture);
-            var channel = injection.Channels[0];
-            injection = injection with
-            {
-                Channels = new[] { channel with { SamplingRate = new Quantity(value, "points/sec") } }
-                    .Concat(injection.Channels.Skip(1)).ToArray(),
-            };
-
-            var error = Assert.Throws<ArgumentException>(() => InjectionMapper.Map(injection));
-
-            Assert.Contains("DEMODB/Demo/1001", error.Message);
-            Assert.Contains($"Channel {channel.ChannelId}", error.Message);
-            Assert.Contains($"sampling rate of {shown} points/sec", error.Message);
-        }
-
-        [Theory]
-        [InlineData(float.NaN)]
-        [InlineData(float.PositiveInfinity)]
-        public void A_non_finite_signal_value_fails_the_Injection_by_name(float value)
-        {
-            var injection = Snapshot.Load(Fixture);
-            var channel = injection.Channels[0];
-            injection = injection with
-            {
-                Channels = new[] { channel with { Trace = channel.Trace! with { Values = new[] { 1f, value, 1f, 1f, 1f } } } },
-            };
-
-            var error = Assert.Throws<ArgumentException>(() => InjectionMapper.Map(injection));
-
-            Assert.Contains("DEMODB/Demo/1001", error.Message);
-        }
-
         [Theory]
         [InlineData("")]
         [InlineData(" ")]
@@ -339,18 +261,6 @@ namespace Empower2Asm.Core.Tests.Mapping
             Assert.Contains("DEMODB/Demo/1001", error.Message);
             Assert.Contains("2475", error.Message);
             Assert.Contains("issues/49", error.Message);
-        }
-
-        [Fact]
-        public void A_Channel_in_millipascals_is_not_read_as_megapascals()
-        {
-            var demo = Snapshot.Load(Fixture);
-            var pressure = demo.Channels.Single(c => c.ChannelId == 2002);
-            var injection = demo with { Channels = new[] { demo.Channels[0], Auxiliary(pressure, 2002, "Pressure", "mPa") } };
-
-            var error = Assert.Throws<NotSupportedException>(() => InjectionMapper.Map(injection));
-
-            Assert.Contains("'mPa'", error.Message);
         }
 
         [Fact]
@@ -488,51 +398,6 @@ namespace Empower2Asm.Core.Tests.Mapping
         }
 
         [Fact]
-        public void A_non_finite_value_in_the_spectra_fails_the_Injection()
-        {
-            var recorded = Recorded(2443);
-            var pda = recorded.Channels.Single(c => c.ChannelId == 2446);
-            var values = pda.Spectra!.Values.Select(spectrum => (float[])spectrum.Clone()).ToArray();
-            values[5][7] = float.NaN;
-            var injection = recorded with
-            {
-                Channels = recorded.Channels.Select(c => c.ChannelId == 2446 ? c with { Spectra = c.Spectra! with { Values = values } } : c).ToList(),
-            };
-
-            var error = Assert.Throws<ArgumentException>(() => InjectionMapper.Map(injection));
-
-            Assert.Contains("EMPOWER/Fixtures/2443", error.Message);
-            Assert.Contains("spectra of PDA Channel 2446 contain a NaN value", error.Message);
-        }
-
-        [Theory]
-        [InlineData("time")]
-        [InlineData("wavelength")]
-        [InlineData("value")]
-        public void A_spectra_value_that_cannot_be_written_fails_the_Injection_naming_the_PDA_Channel(string where)
-        {
-            var recorded = Recorded(2443);
-            var injection = recorded with
-            {
-                Channels = recorded.Channels.Select(c => c.ChannelId != 2446 ? c : c with
-                {
-                    Spectra = where switch
-                    {
-                        "time" => c.Spectra! with { Times = c.Spectra.Times.Select((t, i) => i == 3 ? float.NaN : t).ToArray() },
-                        "wavelength" => c.Spectra! with { Wavelengths = c.Spectra.Wavelengths.Select((w, i) => i == 3 ? float.PositiveInfinity : w).ToArray() },
-                        // Finite, but beyond what can be written once in mAU.
-                        _ => c.Spectra! with { Values = c.Spectra.Values.Select((s, i) => i == 3 ? s.Select(_ => 1e26f).ToArray() : s).ToArray() },
-                    },
-                }).ToList(),
-            };
-
-            var error = Assert.Throws<ArgumentException>(() => InjectionMapper.Map(injection));
-
-            Assert.Contains("EMPOWER/Fixtures/2443", error.Message);
-            Assert.Contains("spectra of PDA Channel 2446", error.Message);
-        }
-
-        [Fact]
         public void The_processed_trace_is_written_without_surrounding_blanks()
         {
             var recorded = Recorded(2443);
@@ -561,23 +426,6 @@ namespace Empower2Asm.Core.Tests.Mapping
 
             Assert.True(Measurement(JsonDocument.Parse(json).RootElement).TryGetProperty("chromatogram data cube", out _));
             AsmSchema.AssertValid(json);
-        }
-
-        [Fact]
-        public void A_missing_spectrum_fails_the_Injection_naming_the_PDA_Channel()
-        {
-            var recorded = Recorded(2443);
-            var injection = recorded with
-            {
-                Channels = recorded.Channels.Select(c => c.ChannelId != 2446 ? c : c with
-                {
-                    Spectra = c.Spectra! with { Values = c.Spectra.Values.Select((s, i) => i == 3 ? null! : s).ToArray() },
-                }).ToList(),
-            };
-
-            var error = Assert.Throws<ArgumentException>(() => InjectionMapper.Map(injection));
-
-            Assert.Contains("spectra of PDA Channel 2446", error.Message);
         }
 
         [Fact]
@@ -792,7 +640,6 @@ namespace Empower2Asm.Core.Tests.Mapping
 
             Assert.Contains("EMPOWER/Fixtures/2443", error.Message);
             Assert.Contains("PDA Channel 2446 has no spectra", error.Message);
-            Assert.Contains("record it again", error.Message);
         }
 
         [Theory]
@@ -812,18 +659,6 @@ namespace Empower2Asm.Core.Tests.Mapping
             var trace = MeasurementAggregate(Map(injection)).GetProperty("diagnostic trace aggregate document").GetProperty("diagnostic trace document")[0];
 
             Assert.Equal("MPa", trace.GetProperty("data cube").GetProperty("cube-structure").GetProperty("measures")[0].GetProperty("unit").GetString());
-        }
-
-        [Fact]
-        public void The_local_Empower_service_is_identified_as_unknown_rather_than_empty()
-        {
-            var injection = Snapshot.Load(Fixture) with { Key = new InjectionKey("", "Demo", 1001) };
-
-            var json = AsmJson.Serialize(InjectionMapper.Map(injection));
-
-            var data = JsonDocument.Parse(json).RootElement.GetProperty("liquid chromatography aggregate document").GetProperty("data system document");
-            Assert.Equal(InjectionMapper.Unknown, data.GetProperty("data system instance identifier").GetString());
-            AsmSchema.AssertValid(json);
         }
 
         private static (double, string?) Quantity(JsonElement quantity) =>
@@ -1063,48 +898,6 @@ namespace Empower2Asm.Core.Tests.Mapping
         }
 
         [Fact]
-        public void A_Concentration_that_is_not_the_Amount_per_microlitre_injected_is_left_out_with_a_warning()
-        {
-            // 3 µg/µL × 10 µL would be 30 µg.
-            var injection = WithCaffeine(amount: new Quantity(25, "µg"), concentration: new Quantity(3, ""));
-            var warnings = new System.Collections.Generic.List<string>();
-
-            var json = AsmJson.Serialize(InjectionMapper.Map(injection, warn: warnings.Add));
-
-            Assert.Null(FindCalculated(json, "concentration"));
-            Assert.Equal(new[] { "concentration-left-out result=3001 reason=amount-mismatch peaks=\"1 Caffeine\"" }, warnings);
-            AsmSchema.AssertValid(json);
-        }
-
-        [Fact]
-        public void A_Concentration_of_a_run_that_injected_nothing_is_left_out_with_a_warning()
-        {
-            var injection = WithCaffeine(amount: new Quantity(25, "µg"), concentration: new Quantity(3, "")) with
-            {
-                InjectionVolume = new Quantity(0, "µL"),
-            };
-            var warnings = new System.Collections.Generic.List<string>();
-
-            var json = AsmJson.Serialize(InjectionMapper.Map(injection, warn: warnings.Add));
-
-            Assert.Null(FindCalculated(json, "concentration"));
-            Assert.Equal(new[] { "concentration-left-out result=3001 reason=nothing-injected peaks=\"1 Caffeine\"" }, warnings);
-            AsmSchema.AssertValid(json);
-        }
-
-        [Fact]
-        public void A_Concentration_computed_from_a_volume_Empower_stored_as_a_float_is_written()
-        {
-            // Empower computes the Amount from the Result's volume, 0.3 µL as a float; the Injection's reads 0.3.
-            var demo = WithCaffeine(amount: new Quantity(0.300000011920929 * 4.2, "ng"), concentration: new Quantity(4.2, ""));
-            var injection = demo with { InjectionVolume = new Quantity(0.3, "µL") };
-
-            var json = AsmJson.Serialize(InjectionMapper.Map(injection));
-
-            Assert.Equal((4.2, "ng/µL"), Quantity(Calculated(json, "concentration")));
-        }
-
-        [Fact]
         public void The_Concentrations_left_out_of_one_Result_for_one_reason_give_one_warning()
         {
             var demo = Snapshot.Load(Fixture);
@@ -1264,32 +1057,6 @@ namespace Empower2Asm.Core.Tests.Mapping
 
             Assert.Contains("DEMODB/Demo/1001", error.Message);
             Assert.Contains("Channel 2001", error.Message);
-        }
-
-        [Theory]
-        [InlineData("width")]
-        [InlineData("area")]
-        [InlineData("percent area")]
-        [InlineData("amount")]
-        [InlineData("dilution")]
-        public void A_non_finite_Peak_or_Result_value_fails_the_Injection_by_name(string field)
-        {
-            var demo = Snapshot.Load(Fixture);
-            var result = demo.Results[0];
-            var peak = result.Peaks[0];
-            result = field switch
-            {
-                "width" => result with { Peaks = new[] { peak with { Width = new Quantity(double.NaN, "sec") } } },
-                "area" => result with { Peaks = new[] { peak with { Area = new Quantity(double.PositiveInfinity, "µV*sec") } } },
-                "percent area" => result with { Peaks = new[] { peak with { PercentArea = double.NaN } } },
-                "amount" => result with { Peaks = new[] { peak with { Amount = new Quantity(double.NaN, "µg/mL") } } },
-                _ => result with { Dilution = double.NaN },
-            };
-
-            var error = Assert.Throws<ArgumentException>(() => InjectionMapper.Map(demo with { Results = new[] { result } }));
-
-            Assert.Contains("DEMODB/Demo/1001", error.Message);
-            Assert.Contains("Result 3001", error.Message);
         }
 
         [Theory]

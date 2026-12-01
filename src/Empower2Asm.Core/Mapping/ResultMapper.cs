@@ -36,7 +36,6 @@ namespace Empower2Asm.Core.Mapping
             Injection injection, SampleInformation sample, Channel channel, string identifier, Result result, Action<string>? warn)
         {
             var key = injection.Key;
-            RequireValid(key, result);
             // Numbered by position in Empower's peak list, Missing Peaks included, so a Peak keeps its identifier
             // whatever the others are.
             var peaks = result.Peaks
@@ -69,7 +68,7 @@ namespace Empower2Asm.Core.Mapping
             var dilution = sample.DilutionFactor is double resolved
                 ? Calculated("dilution factor", new Quantity(resolved, ""), identifier, InjectionMapper.InjectionIdentifier(key), "sample resolver")
                 : Calculated("dilution factor", result.Dilution is double reported ? new Quantity(reported, "") : null, identifier, identifier, "processed data");
-            var concentrations = peaks.Select(p => (p.Peak, p.Number, p.Identifier, Concentration: Concentration(injection, p.Peak))).ToList();
+            var concentrations = peaks.Select(p => (p.Peak, p.Number, p.Identifier, Concentration: Concentration(p.Peak))).ToList();
             foreach (var leftOut in concentrations.Where(c => c.Concentration.LeftOutBecause != null).GroupBy(c => c.Concentration.LeftOutBecause))
             {
                 var named = string.Join("; ", leftOut.Select(c => $"{c.Number.ToString(CultureInfo.InvariantCulture)} {c.Peak.Name}".TrimEnd()));
@@ -105,7 +104,7 @@ namespace Empower2Asm.Core.Mapping
         // kept in its peak's custom information and not warned of either (see AmountWithUnit, ADR 0006).
         // The Peak's Units are taken as the Amount's: every processing method surveyed (2026) calibrates by Amount, none
         // by Concentration, where Empower might label the Concentration with them instead.
-        private static (Quantity? Value, string? LeftOutBecause) Concentration(Injection injection, Peak peak)
+        private static (Quantity? Value, string? LeftOutBecause) Concentration(Peak peak)
         {
             if (peak.Concentration is not Quantity concentration)
             {
@@ -117,30 +116,10 @@ namespace Empower2Asm.Core.Mapping
                 return (null, "no-amount");
             }
 
-            // An Injection without an injection volume fails (MapInjection).
             // An Amount without a unit is in custom information (AmountWithUnit): never a Concentration beside it.
-            if (AmountWithUnit(peak) == null || !AsmUnits.IsQuantityOfSubstance(amount.Unit) ||
-                injection.InjectionVolume is not Quantity volume)
-            {
-                return (null, null);
-            }
-
-            // A run that injected nothing (a system or test run) has no amount per µL injected.
-            if (volume.Value == 0)
-            {
-                return (null, "nothing-injected");
-            }
-
-            // Empower computes it from the Result's injection volume (InjectionVolumeResult), the Injection's unless the
-            // processing changed it, which a survey of a real database (2026) never found. Empower stores that volume as
-            // a float (0.3 µL reads 0.300000011920929), so against the Injection's volume the relation held within
-            // 4e-8 relative on every peak surveyed: 1e-6 leaves room for that and still catches a Concentration that
-            // isn't the Amount per µL.
-            var expected = concentration.Value * AsmUnits.ToCubicMillimeters(volume, injection.Key);
-            var scale = Math.Max(Math.Abs(amount.Value), Math.Abs(expected));
-            return Math.Abs(amount.Value - expected) <= 1e-6 * scale
+            return AmountWithUnit(peak) != null && AsmUnits.IsQuantityOfSubstance(amount.Unit)
                 ? (concentration with { Unit = AsmUnits.AsReported(amount.Unit) + "/µL" }, null)
-                : (null, "amount-mismatch");
+                : (null, null);
         }
 
         // A value quoted in a key=value warning: its quotes and backslashes escaped, and on one log line.
@@ -187,50 +166,14 @@ namespace Empower2Asm.Core.Mapping
                 customInformationAggregateDocument: PeakCustomInformation(peak));
         }
 
-        // A NaN or infinite value can't be written as JSON, and a dilution that isn't positive can't be true (ADR 0003): the
-        // Injection fails, naming the value, as for the chromatogram.
-        private static void RequireValid(InjectionKey key, Result result)
-        {
-            var values = new List<(string What, double? Value)> { ("dilution", result.Dilution) };
-            foreach (var (peak, i) in result.Peaks.Select((p, i) => (p, i + 1)))
-            {
-                string Of(string what) => $"{what} of peak {i.ToString(CultureInfo.InvariantCulture)}";
-                values.Add((Of("retention time"), peak.RetentionTime?.Value));
-                values.Add((Of("start time"), peak.StartTime?.Value));
-                values.Add((Of("end time"), peak.EndTime?.Value));
-                values.Add((Of("width"), peak.Width?.Value));
-                values.Add((Of("area"), peak.Area?.Value));
-                values.Add((Of("height"), peak.Height?.Value));
-                values.Add((Of("percent area"), peak.PercentArea));
-                values.Add((Of("percent height"), peak.PercentHeight));
-                values.Add((Of("amount"), peak.Amount?.Value));
-                values.Add((Of("concentration"), peak.Concentration?.Value));
-            }
-
-            foreach (var (what, value) in values)
-            {
-                if (value is double v && (double.IsNaN(v) || double.IsInfinity(v)))
-                {
-                    throw new ArgumentException($"Injection {key}: Result {result.ResultId.ToString(CultureInfo.InvariantCulture)} has a {v} {what}.");
-                }
-            }
-
-            // Dilution is a physical process: a dilution that isn't positive can only come from an error or corruption.
-            if (result.Dilution is double dilution && dilution <= 0)
-            {
-                throw new ArgumentException(
-                    $"Injection {key}: Result {result.ResultId.ToString(CultureInfo.InvariantCulture)} has a dilution of " +
-                    $"{dilution.ToString(CultureInfo.InvariantCulture)}, which is not a positive number.");
-            }
-        }
-
         // Empower reports peak areas and heights in µV, whatever the detector; ScaletoµV is the Channel's unit per µV
         // (1e-6 AU per µV for absorbance). The factor goes from µV to the ASM unit of the Channel's chromatogram.
         private static (string Unit, decimal Factor) Signal(InjectionKey key, Channel channel)
         {
             var unit = channel.Trace?.ValueUnit ?? channel.Spectra?.ValueUnit ?? channel.DetectorUnits ?? "";
             var signal = AsmUnits.Signal(unit, key);
-            if (channel.ScaleToMicrovolts is not double scale || scale <= 0 || double.IsNaN(scale) || double.IsInfinity(scale))
+            // Empower records 0 for a Channel with no scale, such as a pump pressure's.
+            if (channel.ScaleToMicrovolts is not double scale || scale <= 0)
             {
                 throw new NotSupportedException(
                     $"Injection {key}: Channel {channel.ChannelId} has no scale to µV, so its peak areas and heights can't be written in {signal.Unit}.");
