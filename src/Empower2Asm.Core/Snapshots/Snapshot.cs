@@ -3,7 +3,6 @@ using System.IO;
 using System.Linq;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Empower2Asm.Core.IO;
 using Empower2Asm.Core.Source;
 
@@ -20,9 +19,6 @@ namespace Empower2Asm.Core.Snapshots
             WriteIndented = true,
             // Keep units such as "µV" readable in the files.
             Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-            // Empower can hold NaN or infinite values, which the mapper rejects: their Injections must still become
-            // snapshots, written as "NaN", "Infinity" and "-Infinity".
-            NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
         };
 
         /// <summary>Serializes an Injection to JSON.</summary>
