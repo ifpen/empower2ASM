@@ -14,7 +14,7 @@ Add a check, special case, error message, warning or test for a data problem onl
 - When writing code, don't add guards for values that "could" be NaN, negative, empty, out of range or badly encoded unless they have been seen.
 - When reviewing, don't ask for such guards. A finding is worth raising only if it says where the case was seen.
 - When triaging, close an issue that asks for a guard without evidence as not planned (`wontfix`), to be reopened when a real case turns up.
-- Keep survey counts and real Project names out of the repository and its issues. State only that a survey of a real database found the case, or didn't.
+- Say what a survey of a real database found, without counts or Project names, in the repository and its issues.
 
 ## Agent skills
 
