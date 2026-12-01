@@ -71,12 +71,7 @@ namespace Empower2Asm.Core.Mapping
         public static (string Concept, string Unit, decimal Factor)? Auxiliary(string? unit)
         {
             var normalized = Normalize(unit ?? "");
-            // Matched ignoring case, as instruments write them in either (PSI, MPA), except mPa: a millipascal, not MPa.
-            if (normalized == "mPa")
-            {
-                return null;
-            }
-
+            // Matched ignoring case, as instruments write them in either (PSI, MPA).
             switch (normalized.ToLowerInvariant())
             {
                 case "bar": return ("pressure", "MPa", 0.1m);

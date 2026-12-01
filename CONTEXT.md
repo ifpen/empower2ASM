@@ -19,7 +19,7 @@ One injection of a sample into the HPLC as recorded by Empower, or a run that in
 _Avoid_: Run, acquisition, sample
 
 **Injection Volume**:
-The volume of sample the autosampler injected for an Injection, as Empower records it. Zero for a run that injects nothing (a system or test run); an Injection without one, or with a negative or non-finite one, fails.
+The volume of sample the autosampler injected for an Injection, as Empower records it. Zero for a run that injects nothing (a system or test run); an Injection without one fails.
 _Avoid_: Volume (unqualified)
 
 **Sample Name**:
@@ -95,7 +95,7 @@ The name the chromatography data system gave a Peak. Written in the peak's custo
 _Avoid_: Original name, Empower name
 
 **Dilution Factor**:
-The dilution applied to the sample before it was injected, written in every Processed Data. It is the Sample Resolver's value when it gives one, the same for every Result; otherwise each Result's own Empower dilution. The converter never applies it to any value. Always a positive number, whatever its source: an Injection with any other Dilution Factor fails.
+The dilution applied to the sample before it was injected, written in every Processed Data. It is the Sample Resolver's value when it gives one, the same for every Result; otherwise each Result's own Empower dilution. The converter never applies it to any value. A positive number.
 _Avoid_: Dilution (unqualified)
 
 **Measurement**:

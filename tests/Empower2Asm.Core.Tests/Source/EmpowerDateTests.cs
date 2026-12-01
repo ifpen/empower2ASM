@@ -96,13 +96,6 @@ namespace Empower2Asm.Core.Tests.Source
         }
 
         [Fact]
-        public void Refuses_a_date_whose_instant_a_date_time_offset_cannot_hold()
-        {
-            var e = Assert.Throws<InvalidDataException>(() => EmpowerDate.Read(new DateTime(9999, 12, 31, 23, 0, 0), "12/31/9999 11:00:00 PM EST"));
-            Assert.Contains("'EST'", e.Message);
-        }
-
-        [Fact]
         public void Refuses_an_abbreviation_whose_zones_dont_use_it_at_that_time()
         {
             // CEST is summer time only.

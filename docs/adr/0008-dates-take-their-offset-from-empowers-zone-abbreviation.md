@@ -8,7 +8,7 @@ An ASM Document writes its dates as instants, and a consumer deduplicates on the
 
 ## Considered Options
 
-- The exporting machine's zone (the behaviour before this decision): rejected, because the same Injection exported from a machine in another zone gets other `injection time` and `data processing time` values.
+- The exporting machine's zone: rejected, because the same Injection exported from a machine in another zone gets other `injection time` and `data processing time` values.
 - An option naming Empower's zone (`--empower-time-zone America/Chicago`): rejected for now, because it brings back a setting that each Export Run must get right, and the abbreviation is enough for every site using the converter so far. It is the way out if one needs it.
 - The numeric offset that Empower's *show time zone offset* system policy may print: rejected for now, because the Toolkit's help does not say what it prints, and it depends on a policy each site sets.
 
@@ -16,7 +16,7 @@ An ASM Document writes its dates as instants, and a consumer deduplicates on the
 
 - An Empower server in a zone whose abbreviation names several offsets in the tz database fails every Injection. Among the common ones: `CST` (US Central, China, Cuba), `CDT` (US Central, Cuba), `PST` (US Pacific, Manila) and `IST` (India, Ireland, Israel).
 - The offsets follow the tz database that ships with the converter.
-- A window written as before, without offset, is refused rather than read in the machine's zone.
-- Every window search fetches the IDs and acquisition times of the widened days twice, as values and as formatted text: a few more days than the window, and one more fetch than before.
+- A window boundary without an offset is refused rather than read in the machine's zone.
+- Every window search fetches the IDs and acquisition times of the widened days twice, as values and as formatted text: a few more days than the window, in two fetches.
 - An Injection whose zone can't be read is reported as failed by every window within 14 hours of its wall-clock time, including windows its real instant is outside.
 - Checked on a real database: one Injection exported from a machine in Paris time and again in Eastern time, with the window given at `+01:00` and then in `Z`, gives byte-identical documents.

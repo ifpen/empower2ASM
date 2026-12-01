@@ -4,7 +4,7 @@ Every ASM Document is validated against the liquid chromatography schema before 
 
 Validating whole documents is too slow and too large for an unattended 32-bit run. With JsonSchema.Net, a 60-minute Injection with six 2D Channels at 80 points per second (117 million characters of JSON) took about 165 s to validate, every time, and listing its errors ran out of memory. A 30-minute PDA Channel's spectra alone hold some 16 million values (ADR 0005). The copy validates in a tenth of a second.
 
-It accepts and rejects the same documents. In REC/2026/09, the schema asks nothing of a data cube's values but to be numbers (or null among measures): no count, no range, no uniqueness. Which values a cube holds, in which units and over which axes, is said by its `cube-structure`, which is validated in full. Every value the mapper writes is a number by construction (a `decimal`, checked finite beforehand, ADR 0003), and a list holding anything else is validated whole.
+It accepts and rejects the same documents. In REC/2026/09, the schema asks nothing of a data cube's values but to be numbers (or null among measures): no count, no range, no uniqueness. Which values a cube holds, in which units and over which axes, is said by its `cube-structure`, which is validated in full. Every value the mapper writes in a data cube is a number by construction (a `decimal`, which can't hold a NaN or an infinity), and a list holding anything else is validated whole.
 
 ## Considered Options
 

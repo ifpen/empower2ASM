@@ -51,28 +51,13 @@ namespace Empower2Asm.Core.Source
 
             return offsets.Count switch
             {
-                1 => At(wallClock, offsets[0], when, abbreviation),
+                1 => new DateTimeOffset(wallClock, offsets[0].ToTimeSpan()),
                 0 => throw new InvalidDataException(
                     $"Empower names the time zone of {when} '{abbreviation}', which no time zone uses at that time."),
                 _ => throw new InvalidDataException(
                     $"Empower names the time zone of {when} '{abbreviation}', which means several UTC offsets at that time: " +
                     string.Join(", ", offsets.Select(Format)) + "."),
             };
-        }
-
-        // An offset in seconds (a zone's local mean time, long ago) or a date near the ends of what a DateTimeOffset
-        // holds can't be written: such a date is as unreadable as one with an unknown zone.
-        private static DateTimeOffset At(DateTime wallClock, Offset offset, string when, string abbreviation)
-        {
-            try
-            {
-                return new DateTimeOffset(wallClock, offset.ToTimeSpan());
-            }
-            catch (ArgumentException e)
-            {
-                throw new InvalidDataException(
-                    $"Empower names the time zone of {when} '{abbreviation}', whose UTC offset there, {Format(offset)}, can't be held: {e.Message}", e);
-            }
         }
 
         // The zone intervals a wall-clock time falls in: none in a skipped hour, two in a repeated one.
