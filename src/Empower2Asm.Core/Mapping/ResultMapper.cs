@@ -5,9 +5,6 @@ using System.Linq;
 using Empower2Asm.Core.Sites;
 using Empower2Asm.Core.Source;
 using IFPEN.AllotropeConverters.AllotropeModels.Commons.Model;
-using IFPEN.AllotropeConverters.AllotropeModels.Hplc.Model;
-using CommonsOption = IFPEN.AllotropeConverters.AllotropeModels.Commons.Client;
-using HplcOption = IFPEN.AllotropeConverters.AllotropeModels.Hplc.Client;
 
 namespace Empower2Asm.Core.Mapping
 {
@@ -18,7 +15,7 @@ namespace Empower2Asm.Core.Mapping
         /// The Processed Data of a Measurement: one entry per Result, oldest first, or <c>null</c> when the Channel has
         /// no Result.
         /// </summary>
-        public static MeasurementProcessedDataAggregateDocument? Map(
+        public static ChromatographyProcessedDataAggregateDocument? Map(
             Injection injection, SampleInformation sample, Channel channel, string measurementIdentifier, IEnumerable<Result> results,
             Action<string>? warn)
         {
@@ -28,14 +25,14 @@ namespace Empower2Asm.Core.Mapping
                 .ThenBy(r => r.ResultId)
                 .Select(r => MapResult(injection, sample, channel, ProcessedDataIdentifier(measurementIdentifier, r), r, warn))
                 .ToList();
-            return documents.Count == 0 ? null : new MeasurementProcessedDataAggregateDocument(processedDataDocument: documents);
+            return documents.Count == 0 ? null : new ChromatographyProcessedDataAggregateDocument(processedDataDocument: documents);
         }
 
         /// <summary>The identifier of one Result's Processed Data: the measurement identifier plus <c>/&lt;ResultId&gt;</c>.</summary>
         public static string ProcessedDataIdentifier(string measurementIdentifier, Result result) =>
             $"{measurementIdentifier}/{result.ResultId.ToString(CultureInfo.InvariantCulture)}";
 
-        private static MeasurementProcessedDataDocument MapResult(
+        private static ChromatographyProcessedDataDocument MapResult(
             Injection injection, SampleInformation sample, Channel channel, string identifier, Result result, Action<string>? warn)
         {
             var key = injection.Key;
@@ -45,25 +42,25 @@ namespace Empower2Asm.Core.Mapping
                 .Select((peak, i) => (Peak: peak, Number: i + 1, Identifier: $"{identifier}/{(i + 1).ToString(CultureInfo.InvariantCulture)}"))
                 .Where(p => !IsMissing(p.Peak))
                 .ToList();
-            return new MeasurementProcessedDataDocument(
+            return new ChromatographyProcessedDataDocument(
                 processedDataIdentifier: identifier,
                 dataProcessingDocument: new DataProcessingDocument(
-                    dataProcessingTime: Commons(result.Processed is DateTimeOffset processed ? new DateTimeStampValue(processed.UtcDateTime) : null),
-                    methodIdentifier: Commons(Text(Field(result.OtherFields, "ProcessingMethodId"))),
-                    methodName: Commons(Text(result.ProcessingMethodName)),
-                    methodVersion: Commons(result.ProcessingMethodVersion?.ToString(CultureInfo.InvariantCulture))),
-                customInformationAggregateDocument: Hplc(CustomInformation(result)),
-                calculatedDataAggregateDocument: Hplc(CalculatedData(injection, sample, identifier, result, peaks, warn)),
-                peakList: Hplc(peaks.Count == 0
+                    dataProcessingTime: result.Processed is DateTimeOffset processed ? new DateTimeStampValue(processed.UtcDateTime) : null,
+                    methodIdentifier: Text(Field(result.OtherFields, "ProcessingMethodId")),
+                    methodName: Text(result.ProcessingMethodName),
+                    methodVersion: result.ProcessingMethodVersion?.ToString(CultureInfo.InvariantCulture)),
+                customInformationAggregateDocument: CustomInformation(result),
+                calculatedDataAggregateDocument: CalculatedData(injection, sample, identifier, result, peaks, warn),
+                peakList: peaks.Count == 0
                     ? null
-                    : new PeakList(peak: peaks.Select(p => MapPeak(key, channel, result, p.Identifier, p.Peak)).ToList())));
+                    : new ChromatographyPeakList(peak: peaks.Select(p => MapPeak(key, channel, result, p.Identifier, p.Peak)).ToList()));
         }
 
         // Each Peak's Amount, in the unit the Empower user typed, and Concentration, in that unit per µL when it has one
         // (see Concentration), then the Dilution Factor: as Empower reports them, never recomputed. A Dilution Factor the
         // Sample Resolver gives replaces the Result's own, with the Injection as its source. A Concentration left out for
         // a reason the user should know of gives one warning per reason, naming its peaks.
-        private static CoreCalculatedDataAggregateDocument? CalculatedData(
+        private static CalculatedDataAggregateDocument? CalculatedData(
             Injection injection, SampleInformation sample, string identifier, Result result,
             IReadOnlyList<(Peak Peak, int Number, string Identifier)> peaks, Action<string>? warn)
         {
@@ -87,9 +84,9 @@ namespace Empower2Asm.Core.Mapping
                     Calculated("concentration", p.Concentration.Value, p.Identifier, p.Identifier, "peak"),
                 })
                 .Append(dilution)
-                .OfType<CoreCalculatedDataDocument>()
+                .OfType<CalculatedDataDocument>()
                 .ToList();
-            return documents.Count == 0 ? null : new CoreCalculatedDataAggregateDocument(documents);
+            return documents.Count == 0 ? null : new CalculatedDataAggregateDocument(documents);
         }
 
         // An Amount whose processing method has no unit typed for it is a real number from the calibration, only
@@ -129,44 +126,44 @@ namespace Empower2Asm.Core.Mapping
         private static string Quoted(string value) =>
             value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ');
 
-        private static CoreCalculatedDataDocument? Calculated(string name, Quantity? value, string of, string source, string feature) =>
+        private static CalculatedDataDocument? Calculated(string name, Quantity? value, string of, string source, string feature) =>
             value == null
                 ? null
-                : new CoreCalculatedDataDocument(
+                : new CalculatedDataDocument(
                     calculatedDataName: name,
                     calculatedResult: new QuantityValue(value.Value, unit: AsmUnits.AsReported(value.Unit)),
                     calculatedDataIdentifier: $"{of}/{name}",
-                    dataSourceAggregateDocument: new CoreDataSourceAggregateDocument(new List<CoreDataSourceDocument>
+                    dataSourceAggregateDocument: new DataSourceAggregateDocument(new List<DataSourceDocument>
                     {
-                        new CoreDataSourceDocument(dataSourceIdentifier: source, dataSourceFeature: feature),
+                        new DataSourceDocument(dataSourceIdentifier: source, dataSourceFeature: feature),
                     }));
 
         // A Missing Peak is a component the processing method expected but did not find: it holds no measurement.
         private static bool IsMissing(Peak peak) =>
             string.Equals(peak.PeakType?.Trim(), "Missing", StringComparison.OrdinalIgnoreCase);
 
-        private static PeakDocument MapPeak(InjectionKey key, Channel channel, Result result, string identifier, Peak peak)
+        private static ChromatographyPeak MapPeak(InjectionKey key, Channel channel, Result result, string identifier, Peak peak)
         {
             var retentionTime = peak.RetentionTime
                 ?? throw new ArgumentException($"Injection {key}: peak {identifier} of Result {result.ResultId} has no retention time.");
             // Only worked out when needed: a Channel without a scale to µV can still have Peaks with neither.
             var signal = new Lazy<(string Unit, decimal Factor)>(() => Signal(key, channel));
-            return new PeakDocument(
+            return new ChromatographyPeak(
                 identifier: identifier,
-                writtenName: Hplc(Text(peak.Name)),
+                writtenName: Text(peak.Name),
                 retentionTime: Seconds(retentionTime, key),
-                peakStart: Hplc(peak.StartTime is Quantity start ? new QuantityValue(ToSeconds(start, key), unit: "s") : null),
-                peakEnd: Hplc(peak.EndTime is Quantity end ? new QuantityValue(ToSeconds(end, key), unit: "s") : null),
-                peakWidth: Hplc(peak.Width is Quantity width ? Seconds(width, key) : null),
-                peakArea: Hplc(peak.Area is Quantity area
+                peakStart: peak.StartTime is Quantity start ? new QuantityValue(ToSeconds(start, key), unit: "s") : null,
+                peakEnd: peak.EndTime is Quantity end ? new QuantityValue(ToSeconds(end, key), unit: "s") : null,
+                peakWidth: peak.Width is Quantity width ? Seconds(width, key) : null,
+                peakArea: peak.Area is Quantity area
                     ? new QuantityValue(Number(Decimal(area.Value) * AsmUnits.MicrovoltSecondsPer(area.Unit, key) * signal.Value.Factor), unit: signal.Value.Unit + ".s")
-                    : null),
-                peakHeight: Hplc(peak.Height is Quantity height
+                    : null,
+                peakHeight: peak.Height is Quantity height
                     ? new QuantityValue(Number(Decimal(height.Value) * AsmUnits.MicrovoltsPer(height.Unit, key) * signal.Value.Factor), unit: signal.Value.Unit)
-                    : null),
-                relativePeakArea: Hplc(Percent(peak.PercentArea)),
-                relativePeakHeight: Hplc(Percent(peak.PercentHeight)),
-                customInformationAggregateDocument: Hplc(PeakCustomInformation(peak)));
+                    : null,
+                relativePeakArea: Percent(peak.PercentArea),
+                relativePeakHeight: Percent(peak.PercentHeight),
+                customInformationAggregateDocument: PeakCustomInformation(peak));
         }
 
         // Empower reports peak areas and heights in µV, whatever the detector; ScaletoµV is the Channel's unit per µV
@@ -203,7 +200,7 @@ namespace Empower2Asm.Core.Mapping
         // ASM has no slot for either, so they are said in custom information: whether the Result is a Superseded Result,
         // left out when Empower doesn't say, and, for a Result processed from a trace derived from its Channel (one
         // wavelength of a PDA Channel, a Max Plot…), that trace as Empower describes it.
-        private static CoreCustomInformationAggregateDocument? CustomInformation(Result result)
+        private static CustomInformationAggregateDocument? CustomInformation(Result result)
         {
             bool? superseded = Text(Field(result.OtherFields, "ResultSuperseded"))?.ToUpperInvariant() switch
             {
@@ -212,32 +209,32 @@ namespace Empower2Asm.Core.Mapping
                 _ => null,
             };
             var derived = (Field(result.OtherFields, "ProcessedChannelType") ?? "").IndexOf("Derived", StringComparison.OrdinalIgnoreCase) >= 0;
-            var documents = new List<CoreCustomInformationDocument>();
+            var documents = new List<CustomInformationDocument>();
             if (superseded is bool value)
             {
-                documents.Add(new CoreCustomInformationDocument(
+                documents.Add(new CustomInformationDocument(
                     datumLabel: "superseded",
-                    scalarBooleanDatum: new CommonsOption.Option<bool?>(value)));
+                    scalarBooleanDatum: value));
             }
 
             if (derived && Text(Field(result.OtherFields, "ProcessedChanDesc")) is string trace)
             {
-                documents.Add(new CoreCustomInformationDocument(
+                documents.Add(new CustomInformationDocument(
                     datumLabel: "processed channel description",
-                    scalarStringDatum: new CommonsOption.Option<string>(trace)));
+                    scalarStringDatum: trace));
             }
 
-            return documents.Count == 0 ? null : new CoreCustomInformationAggregateDocument(documents);
+            return documents.Count == 0 ? null : new CustomInformationAggregateDocument(documents);
         }
 
         // An Amount without a unit, which Calculated Data can't hold (see AmountWithUnit).
-        private static CoreCustomInformationAggregateDocument? PeakCustomInformation(Peak peak) =>
+        private static CustomInformationAggregateDocument? PeakCustomInformation(Peak peak) =>
             peak.Amount is Quantity amount && AmountWithUnit(peak) == null
-                ? new CoreCustomInformationAggregateDocument(new List<CoreCustomInformationDocument>
+                ? new CustomInformationAggregateDocument(new List<CustomInformationDocument>
                 {
-                    new CoreCustomInformationDocument(
+                    new CustomInformationDocument(
                         datumLabel: "amount",
-                        scalarDoubleDatum: new CommonsOption.Option<double?>(amount.Value)),
+                        scalarDoubleDatum: amount.Value),
                 })
                 : null;
 
@@ -245,18 +242,5 @@ namespace Empower2Asm.Core.Mapping
             fields.TryGetValue(name, out var value) ? value : null;
 
         private static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : value!.Trim();
-
-        // The models write a set Option even when it holds null, and then reject it: leave it unset instead.
-        private static CommonsOption.Option<T> Commons<T>(T? value)
-            where T : class
-        {
-            return value == null ? default : new CommonsOption.Option<T>(value);
-        }
-
-        private static HplcOption.Option<T> Hplc<T>(T? value)
-            where T : class
-        {
-            return value == null ? default : new HplcOption.Option<T>(value);
-        }
     }
 }

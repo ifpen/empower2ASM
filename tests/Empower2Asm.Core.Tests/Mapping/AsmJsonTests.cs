@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -102,6 +103,47 @@ namespace Empower2Asm.Core.Tests.Mapping
         {
             Assert.Equal(Export(injectionId), Export(injectionId));
         }
+
+        // Each time and value of a chromatogram is written as its decimal in ASM units, as the decimals of the PDA spectra
+        // and Diagnostic Traces are: never in a double's exponent notation, which a value below 1e-4 (2763's baseline) would
+        // take, nor with a double's binary noise.
+        [Theory]
+        [InlineData("Demo", "1001.json")]
+        [InlineData("Fixtures", "1751.json")]
+        [InlineData("Fixtures", "1783.json")]
+        [InlineData("Fixtures", "2443.json")]
+        [InlineData("Fixtures", "2763.json")]
+        public void A_chromatogram_is_written_as_the_decimals_of_its_values_in_ASM_units(string project, string file)
+        {
+            var injection = Snapshot.Load(Path.Combine(AppContext.BaseDirectory, "Fixtures", "snapshots", project, file));
+
+            var measurements = JsonDocument.Parse(AsmJson.Serialize(InjectionMapper.Map(injection))).RootElement
+                .GetProperty("liquid chromatography aggregate document")
+                .GetProperty("liquid chromatography document")[0]
+                .GetProperty("measurement aggregate document")
+                .GetProperty("measurement document")
+                .EnumerateArray()
+                .Where(m => m.TryGetProperty("chromatogram data cube", out _))
+                .ToList();
+
+            Assert.NotEmpty(measurements);
+            foreach (var measurement in measurements)
+            {
+                var identifier = measurement.GetProperty("measurement identifier").GetString()!;
+                var trace = injection.Channels.Single(c => identifier.EndsWith("/" + c.ChannelId.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)).Trace!;
+                var data = measurement.GetProperty("chromatogram data cube").GetProperty("data");
+
+                Assert.Equal(
+                    Decimals(trace.Times, AsmUnits.SecondsPer(trace.TimeUnit, injection.Key)),
+                    data.GetProperty("dimensions")[0].EnumerateArray().Select(v => v.GetRawText()));
+                Assert.Equal(
+                    Decimals(trace.Values, AsmUnits.Signal(trace.ValueUnit, injection.Key).Factor),
+                    data.GetProperty("measures")[0].EnumerateArray().Select(v => v.GetRawText()));
+            }
+        }
+
+        private static string[] Decimals(float[] values, decimal factor) =>
+            values.Select(v => AsmNumbers.Scaled(v, factor).ToString(CultureInfo.InvariantCulture)).ToArray();
 
         private static byte[] Export(int injectionId)
         {

@@ -59,7 +59,7 @@ A named collection of Results produced by processing a Sample Set together.
 An integrated chromatographic peak within a Result.
 
 **Amount**:
-A Peak's quantity of its component, as calibrated by the processing method, in the unit typed there. A processing method may have none typed: such an Amount has no unit, which is not the same as being dimensionless.
+A Peak's quantity of its component, as calibrated by the processing method, in the unit typed there, already multiplied by its Result's Empower dilution: Empower reads the calibration curve, then applies the dilution. A processing method may have none typed: such an Amount has no unit, which is not the same as being dimensionless.
 
 **Concentration**:
 A Peak's Amount per µL of sample injected, as Empower defines it. Empower reports no unit for it; its unit is the Amount's per µL. It is a concentration only when the Amount is a mass or an amount of substance: when the Amount is already a concentration or a fraction (as when a processing method is calibrated in g/L or %), it has no physical meaning. A run that injects nothing has none.
@@ -95,7 +95,7 @@ The name the chromatography data system gave a Peak. Written in the peak's custo
 _Avoid_: Original name, Empower name
 
 **Dilution Factor**:
-The dilution applied to the sample before it was injected, written in every Processed Data. It is the Sample Resolver's value when it gives one, the same for every Result; otherwise each Result's own Empower dilution. The converter never applies it to any value. A positive number.
+The dilution applied to the sample before it was injected, written in every Processed Data. It is the Sample Resolver's value when it gives one, the same for every Result; otherwise each Result's own Empower dilution. The converter never applies it to any value; Empower has already applied its own dilution to every Amount and Concentration, and never a Sample Resolver's. A positive number.
 _Avoid_: Dilution (unqualified)
 
 **Measurement**:

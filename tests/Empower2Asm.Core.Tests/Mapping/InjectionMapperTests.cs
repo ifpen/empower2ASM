@@ -496,6 +496,14 @@ namespace Empower2Asm.Core.Tests.Mapping
         }
 
         [Theory]
+        [InlineData(1751)] // a 2D Channel processed twice, at a dilution
+        [InlineData(4194)] // 2D Channels extracted from PDA spectra, processed several times, some Results superseded
+        public void A_recorded_reprocessed_Injection_maps_to_a_valid_document(int injectionId)
+        {
+            AsmSchema.AssertValid(AsmJson.Serialize(InjectionMapper.Map(Recorded(injectionId))));
+        }
+
+        [Theory]
         [InlineData("MWD: Signal A, 226 nm/Bw:4 nm", 226.0, 4.0)]
         [InlineData("VWD: Signal A, 242 nm", 242.0, null)]
         [InlineData("DAD: Signal B, 254 nm/Bw:8 nm Ref 360 nm/Bw:100 nm", 254.0, 8.0)]

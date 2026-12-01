@@ -210,8 +210,11 @@ namespace Empower2Asm.Core.Exporting
         private string ProjectFolder(string project) =>
             Path.Combine(new[] { _output }.Concat(project.Split('\\')).ToArray());
 
-        // On one line, whatever the messages hold: one log line per Injection or Project.
-        private static string Describe(Exception e) =>
+        /// <summary>
+        /// Why something failed, on one log line whatever the messages hold: the message, and the inner exception's type
+        /// and message, which often hold the cause (a file another process uses, for one).
+        /// </summary>
+        public static string Describe(Exception e) =>
             OneLine(e.InnerException == null ? e.Message : $"{e.Message} ({e.InnerException.GetType().Name}: {e.InnerException.Message})");
 
         /// <summary>The text on one log line: every line break and the blanks around it become one space.</summary>
