@@ -225,12 +225,16 @@ Every command logs in to Empower as export does, and takes:
 
         private static string Describe(Core.Source.InjectionQuery query) => query switch
         {
-            Core.Source.InjectionQuery.AcquisitionWindow w => $"acquired from {w.From:yyyy-MM-ddTHH:mm:sszzz} to {w.To:yyyy-MM-ddTHH:mm:sszzz} (excluded)",
+            Core.Source.InjectionQuery.AcquisitionWindow w => $"acquired from {Instant(w.From)} to {Instant(w.To)} (excluded)",
             Core.Source.InjectionQuery.Injections i => $"Injections {string.Join(",", i.InjectionIds)}",
             Core.Source.InjectionQuery.SampleSet s => $"Sample Set {s.SampleSetId}",
             Core.Source.InjectionQuery.ResultSet r => $"Result Set {r.ResultSetId}",
             _ => query.ToString(),
         };
+
+        // As --from and --to take it, on any machine: in a custom format ':' is the culture's time separator.
+        private static string Instant(DateTimeOffset instant) =>
+            instant.ToString("yyyy-MM-dd'T'HH':'mm':'sszzz", CultureInfo.InvariantCulture);
 
         private static Core.Source.InjectionQuery Selection(Options options)
         {
