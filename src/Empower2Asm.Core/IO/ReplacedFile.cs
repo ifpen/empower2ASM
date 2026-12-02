@@ -58,10 +58,12 @@ namespace Empower2Asm.Core.IO
                 }
 
                 MoveIntoPlace(temporary, path, retryDelays);
+                // Moved into place, its name is free for another writer to draw: deleting it now could remove theirs.
+                created = false;
             }
             finally
             {
-                // Only a file this write created: a name drawn twice belongs to the other writer.
+                // Only a file this write created and still holds: a name drawn twice belongs to the other writer.
                 if (created)
                 {
                     TryDelete(temporary);

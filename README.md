@@ -82,10 +82,10 @@ empower2asm record --project "My Project" --sample-set 2343 --database MYDB.worl
 
 Sites differ in what they put in Empower: one encodes a request number and a dilution in the Sample Name, another names the same compound differently from one processing method to the next. The converter carries no site's conventions. Instead, each such rule is a seam with a default that uses Empower's data unchanged, and a site replaces the defaults with its own **Site Extension**: kept outside the converter, usually in the site's private repository (see [ADR 0002](docs/adr/0002-sample-resolution-as-site-plugin.md)). Today a library user passes it in code, as below. `export` applies the defaults until it can call a Site Extension served as a web service, shared by every converter ([ADR 0004](docs/adr/0004-site-extension-api-shared-across-converters.md), [#35](https://github.com/ifpen/empower2ASM/issues/35)).
 
-Planned seams:
+Seams:
 
-- **Sample Resolver** ([#11](https://github.com/ifpen/empower2ASM/issues/11)): turns an Injection into its Sample Identifier, and optionally its Dilution Factor, for example by asking a LIMS.
-- **Peak naming** ([#30](https://github.com/ifpen/empower2ASM/issues/30)): gives each peak a standard name; Empower's own name is kept in the peak's custom information.
+- **Sample Resolver** (see [The Sample Resolver](#the-sample-resolver)): turns an Injection into its Sample Identifier, and optionally its Dilution Factor, for example by asking a LIMS.
+- **Peak naming**, planned ([#30](https://github.com/ifpen/empower2ASM/issues/30)): gives each peak a standard name; Empower's own name is kept in the peak's custom information.
 
 Whatever a Site Extension returns is written as given: the converter has no policy of its own about which value wins. It does refuse a blank Sample Identifier, whether it comes from Empower or from a Site Extension: such an Injection fails instead of being written (see [ADR 0003](docs/adr/0003-core-refuses-invalid-values.md)).
 
@@ -169,13 +169,13 @@ empower2asm export --all-projects --from -7d --to 0d --output D:\asm --database 
 
 **Exit code.** `0` everything selected was converted, including when nothing was selected; `1` at least one Injection or Project failed, the login failed, or the credential is missing; `2` the command line is wrong.
 
-#### Invalid values
+### Invalid values
 
 An Injection whose Sample Identifier is blank, whether it comes from Empower or from a Site Extension, fails with a log line saying so ([ADR 0003](docs/adr/0003-core-refuses-invalid-values.md)).
 
 An injection volume of zero is valid: it is a run that injects nothing, such as a system or test run (a dwell-volume test, a shutdown run). Such an Injection is converted like any other, with an injection volume of 0 mm³.
 
-#### Schema validation
+### Schema validation
 
 Every ASM Document is checked against the Allotrope liquid chromatography schema REC/2026/09, built into the converter, before it is written. Each data cube is checked with its first 10 values, its structure in full: the schema asks each value to be a number, which every value written is ([ADR 0009](docs/adr/0009-schema-validation-checks-each-data-cubes-first-values.md)). A document that isn't valid is not written: its Injection fails, with a log line naming up to three places in the document where it fails, and how many errors were found.
 
@@ -185,7 +185,7 @@ DB/Project/101 FAILED: not valid against the liquid chromatography schema REC/20
 
 `…/` stands for the path to the Measurements, `/liquid chromatography aggregate document/liquid chromatography document/0/measurement aggregate document/`. Every error is appended to a file beside the log, named after it with `.schema-errors.txt` for extension: one block per Injection, one line per error, with its place in the document, the schema keyword that failed, its message and its place in the schema. Where the schema offers alternatives, such as one per detector, the errors of the alternative the document most probably meant come first, then those of the others.
 
-#### Dates and time zones
+### Dates and time zones
 
 Empower gives every date as its own wall-clock time, followed by the abbreviation of that time's zone: `1/17/2026 8:19:28 AM CET`, whatever the zone of the machine reading it. The abbreviation is the zone as it was at that time: an Injection acquired in Paris in late October reads `CEST`, even when read in November. Every date the converter reads from Empower (an Injection's acquisition time, a Result's processing time) takes its UTC offset from that abbreviation, and the ASM Document holds it in UTC. The machine's own time zone is never used for them, so an Injection's document is the same wherever the converter runs.
 
@@ -195,7 +195,7 @@ Empower gives every date as its own wall-clock time, followed by the abbreviatio
 - **How a window is searched.** Empower searches acquisition dates by whole days on its own clock, so the converter asks it for every day that a time in the window can show in some zone (the window widened by 14 hours on each side) and keeps each Injection whose acquisition instant falls in the window. An Injection whose zone can't be read is kept when its wall-clock time is within those 14 hours of the window, so that it is reported: it then fails as above, even if its real instant is outside the window. An Injection added while the window is searched is read again; one deleted meanwhile is left out.
 - **`injections --since <day>`** lists the Injections acquired from that day on, as Empower's own clock shows it.
 
-#### Warnings
+### Warnings
 
 An Injection is written even when something is left out of its document; a warning line in the log says what and why, and the final summary counts these Injections: `12 converted (3 with warnings), 0 Injection(s) failed, 0 Project(s) failed.` A Result processed from a Channel that has no Measurement (such as a pressure) is left out with a warning naming the Result and its Channel.
 
