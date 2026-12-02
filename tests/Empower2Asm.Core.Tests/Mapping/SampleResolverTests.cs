@@ -120,6 +120,19 @@ namespace Empower2Asm.Core.Tests.Mapping
             Assert.Equal("processed data", source.GetProperty("data source feature").GetString());
         }
 
+        [Theory]
+        [InlineData(0)]
+        [InlineData(-2)]
+        public void A_resolved_Dilution_Factor_that_is_not_positive_fails_the_Injection(double dilution)
+        {
+            var injection = Snapshot.Load(Fixture);
+
+            var error = Assert.Throws<ArgumentException>(() => Map(injection, _ => new SampleInformation("S-0042") { DilutionFactor = dilution }));
+
+            Assert.Contains("DEMODB/Demo/1001", error.Message);
+            Assert.Contains("Dilution Factor", error.Message);
+        }
+
         [Fact]
         public void A_resolver_that_throws_fails_the_Injection_naming_it_and_keeping_the_cause()
         {
