@@ -8,7 +8,7 @@ namespace Empower2Asm.Core.Sites
     /// </summary>
     /// <remarks>
     /// Implementations follow the rules every Site Extension rule follows (see <see cref="SiteExtension"/>): what they
-    /// return is written as given, a blank Sample Identifier fails the Injection, any exception fails the Injection, and they must
+    /// return is written as given, a blank Sample Identifier or a Dilution Factor that is not positive fails the Injection, any exception fails the Injection, and they must
     /// be thread-safe. When a Sample Name does not follow the site's convention (a blank, a standard, a typo), falling
     /// back to the Sample Name is the resolver's own job, for example by delegating to <see cref="SampleNameResolver"/>.
     /// </remarks>

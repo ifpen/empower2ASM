@@ -40,8 +40,8 @@ namespace Empower2Asm.Core.Mapping
         /// Detector Channel can be written.
         /// </exception>
         /// <exception cref="ArgumentException">
-        /// The Injection lacks data the schema requires (a PDA Channel's spectra included), or its Sample Identifier is
-        /// blank.
+        /// The Injection lacks data the schema requires (a PDA Channel's spectra included), its Sample Identifier is
+        /// blank, or the Sample Resolver gave a Dilution Factor that is not a positive number.
         /// </exception>
         /// <exception cref="InvalidOperationException">
         /// A Site Extension rule threw; its exception is the inner exception.
@@ -58,6 +58,14 @@ namespace Empower2Asm.Core.Mapping
             if (sample == null || string.IsNullOrWhiteSpace(sample.SampleIdentifier))
             {
                 throw new ArgumentException($"Injection {injection.Key} has no Sample Identifier.", nameof(injection));
+            }
+
+            // The Sample Resolver's contract (ADR 0010): a Dilution Factor it gives is a positive number.
+            if (sample.DilutionFactor is double dilution && !(dilution > 0))
+            {
+                throw new ArgumentException(
+                    $"Injection {injection.Key}: the Sample Resolver gave a Dilution Factor of {dilution.ToString(CultureInfo.InvariantCulture)}, " +
+                    "which is not a positive number.", nameof(injection));
             }
 
             // A PDA Channel is told by Empower's 3D mark before any unit is looked at: whatever its unit, it is never an

@@ -29,7 +29,7 @@ namespace Empower2Asm.Core.Sites
         /// The Dilution Factor. When given, it replaces Empower's in the Calculated Data of every Processed Data of the
         /// Injection, with the injection identifier as its data source and <c>sample resolver</c> as its data source
         /// feature. When <c>null</c>, each Result keeps its own Empower dilution. The converter never applies it to any
-        /// value. A positive number.
+        /// value. A positive number: any other value fails the Injection.
         /// </summary>
         public double? DilutionFactor { get; init; }
     }
