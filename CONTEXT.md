@@ -59,7 +59,7 @@ A named collection of Results produced by processing a Sample Set together.
 An integrated chromatographic peak within a Result.
 
 **Amount**:
-A Peak's quantity of its component, as calibrated by the processing method, in the unit typed there, already multiplied by its Result's Empower dilution: Empower reads the calibration curve, then applies the dilution. A processing method may have none typed: such an Amount has no unit, which is not the same as being dimensionless.
+A Peak's quantity of its component, as calibrated by the processing method, in the unit typed there, already multiplied by its Result's Empower dilution: Empower reads the calibration curve, then applies the dilution. A processing method may have none typed: such an Amount has no unit, which is not the same as being dimensionless. A unit that is not text (a control character, or no ASCII character at all) comes from a corrupted processing method and fails its Injection.
 
 **Concentration**:
 A Peak's Amount per µL of sample injected, as Empower defines it. Empower reports no unit for it; its unit is the Amount's per µL. It is a concentration only when the Amount is a mass or an amount of substance: when the Amount is already a concentration or a fraction (as when a processing method is calibrated in g/L or %), it has no physical meaning. A run that injects nothing has none.

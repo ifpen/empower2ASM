@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using Empower2Asm.Core.Sites;
 using Empower2Asm.Core.Source;
@@ -42,6 +43,16 @@ namespace Empower2Asm.Core.Mapping
                 .Select((peak, i) => (Peak: peak, Number: i + 1, Identifier: $"{identifier}/{(i + 1).ToString(CultureInfo.InvariantCulture)}"))
                 .Where(p => !IsMissing(p.Peak))
                 .ToList();
+            // An Amount labelled with bytes that weren't text comes from a corrupted processing method: an invalid value
+            // (ADR 0003, ADR 0006), fixed in Empower.
+            foreach (var p in peaks.Where(p => p.Peak.Amount is Quantity amount && AsmUnits.IsNotText(amount.Unit)))
+            {
+                var named = $"{p.Number.ToString(CultureInfo.InvariantCulture)} {p.Peak.Name}".TrimEnd();
+                throw new InvalidDataException(
+                    $"Injection {key}: Result {result.ResultId.ToString(CultureInfo.InvariantCulture)}, peak {named}: the Amount's " +
+                    $"unit \"{Escaped(p.Peak.Amount!.Unit)}\" is not text; its processing method's units need typing again in Empower.");
+            }
+
             return new ChromatographyProcessedDataDocument(
                 processedDataIdentifier: identifier,
                 dataProcessingDocument: new DataProcessingDocument(
@@ -93,9 +104,9 @@ namespace Empower2Asm.Core.Mapping
         // unlabelled, and so common (most calibrated peaks of a real database, 2026) that a warning would mark most
         // calibrated Injections. It is never written with a false unit: it leaves Calculated Data, where ASM requires
         // one, for its peak's custom information (MapPeak), without one. Its number is never lost, and it is not warned
-        // of; its Concentration and a garbled unit's text are left out (ADR 0006).
+        // of; its Concentration is left out (ADR 0006).
         private static Quantity? AmountWithUnit(Peak peak) =>
-            peak.Amount is Quantity amount && AsmUnits.IsTyped(amount.Unit) ? amount : null;
+            peak.Amount is Quantity amount && !string.IsNullOrWhiteSpace(amount.Unit) ? amount : null;
 
         // Empower's Concentration is the Amount per µL injected, and Empower reports no unit for it.
         // It is a concentration only when the Amount is a mass or an amount of substance: an Amount that is already a
@@ -121,6 +132,12 @@ namespace Empower2Asm.Core.Mapping
                 ? (concentration with { Unit = AsmUnits.AsReported(amount.Unit) + "/µL" }, null)
                 : (null, null);
         }
+
+        // A unit that isn't text, on one log line: each character outside printable ASCII as \uXXXX.
+        private static string Escaped(string unit) =>
+            string.Concat(unit.Trim().Select(c => c >= ' ' && c < '\u007F' && c != '\\' && c != '"'
+                ? c.ToString()
+                : $"\\u{((int)c).ToString("X4", CultureInfo.InvariantCulture)}"));
 
         // A value quoted in a key=value warning: its quotes and backslashes escaped, and on one log line.
         private static string Quoted(string value) =>

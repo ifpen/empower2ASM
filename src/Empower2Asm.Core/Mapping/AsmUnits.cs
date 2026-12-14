@@ -94,7 +94,7 @@ namespace Empower2Asm.Core.Mapping
         };
 
         /// <summary>
-        /// A unit typed by an Empower user (an Amount's, which <see cref="IsTyped"/> has accepted) or a dimensionless one,
+        /// A unit typed by an Empower user (an Amount's, which <see cref="IsNotText"/> has accepted) or a dimensionless one,
         /// written as reported, trimmed. <c>(unitless)</c> says the value is dimensionless, as a
         /// Dilution Factor is: never pass it a unit that is merely missing (ADR 0006). Never fails: these are labels, not
         /// instrument units.
@@ -106,14 +106,14 @@ namespace Empower2Asm.Core.Mapping
         }
 
         /// <summary>
-        /// Whether a user-typed unit is one at all: once trimmed, not empty and without a control character, which a person
-        /// can't have typed and which marks bytes that weren't text. Anything else passes: user-typed units are labels,
-        /// never checked against a list.
+        /// Whether a user-typed unit is bytes that weren't text, as a corrupted processing method stores: once trimmed, it
+        /// holds a control character, which a person can't have typed, or no ASCII character at all, as no unit typed by a
+        /// lab does. Anything else is a unit: user-typed units are labels, never checked against a list.
         /// </summary>
-        public static bool IsTyped(string? unit)
+        public static bool IsNotText(string? unit)
         {
             var trimmed = (unit ?? "").Trim();
-            return trimmed.Length > 0 && !trimmed.Any(char.IsControl);
+            return trimmed.Length > 0 && (trimmed.Any(char.IsControl) || trimmed.All(c => c > '\u007F'));
         }
 
         /// <summary>

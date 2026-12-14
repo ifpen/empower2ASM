@@ -795,9 +795,24 @@ namespace Empower2Asm.Core.Tests.Mapping
         [Theory]
         [InlineData("")]
         [InlineData("  ")]
-        [InlineData("\u001b!\u0005q")] // bytes a faulty processing method stored as its unit
         public void An_Amount_without_a_unit_is_in_its_peaks_custom_information_without_one(string unit) =>
             AssertKeptWithoutUnit(unit);
+
+        // Units a corrupted processing method stored, as read from a real database.
+        [Theory]
+        [InlineData("e:\u0013s", "e:\\u0013s")]            // a control character
+        [InlineData("\u00B7\u00D1", "\\u00B7\\u00D1")]     // no ASCII character
+        public void An_Amount_whose_unit_is_not_text_fails_the_Injection(string unit, string logged)
+        {
+            var injection = WithCaffeine(amount: new Quantity(25, unit), concentration: null);
+
+            var error = Assert.Throws<InvalidDataException>(() => InjectionMapper.Map(injection));
+
+            Assert.Equal(
+                $"Injection DEMODB/Demo/1001: Result 3001, peak 1 Caffeine: the Amount's unit \"{logged}\" is not text; " +
+                "its processing method's units need typing again in Empower.",
+                error.Message);
+        }
 
         private static void AssertKeptWithoutUnit(string unit)
         {
