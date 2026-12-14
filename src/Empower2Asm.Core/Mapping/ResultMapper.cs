@@ -44,8 +44,10 @@ namespace Empower2Asm.Core.Mapping
                 .Where(p => !IsMissing(p.Peak))
                 .ToList();
             // An Amount labelled with bytes that weren't text comes from a corrupted processing method: an invalid value
-            // (ADR 0003, ADR 0006), fixed in Empower.
-            foreach (var p in peaks.Where(p => p.Peak.Amount is Quantity amount && AsmUnits.IsNotText(amount.Unit)))
+            // (ADR 0003, ADR 0006), fixed in Empower by typing the units again and reprocessing. The Superseded Result that
+            // reprocessing leaves keeps its unit, so there the Amount is only one without a unit (AmountWithUnit).
+            foreach (var p in peaks.Where(p => IsSuperseded(result) != true
+                && p.Peak.Amount is Quantity amount && AsmUnits.IsNotText(amount.Unit)))
             {
                 var named = $"{p.Number.ToString(CultureInfo.InvariantCulture)} {p.Peak.Name}".TrimEnd();
                 throw new InvalidDataException(
@@ -104,9 +106,10 @@ namespace Empower2Asm.Core.Mapping
         // unlabelled, and so common (most calibrated peaks of a real database, 2026) that a warning would mark most
         // calibrated Injections. It is never written with a false unit: it leaves Calculated Data, where ASM requires
         // one, for its peak's custom information (MapPeak), without one. Its number is never lost, and it is not warned
-        // of; its Concentration is left out (ADR 0006).
+        // of; its Concentration is left out (ADR 0006). So is an Amount of a Superseded Result whose unit is not text
+        // (MapResult), the unit left out.
         private static Quantity? AmountWithUnit(Peak peak) =>
-            peak.Amount is Quantity amount && !string.IsNullOrWhiteSpace(amount.Unit) ? amount : null;
+            peak.Amount is Quantity amount && !string.IsNullOrWhiteSpace(amount.Unit) && !AsmUnits.IsNotText(amount.Unit) ? amount : null;
 
         // Empower's Concentration is the Amount per µL injected, and Empower reports no unit for it.
         // It is a concentration only when the Amount is a mass or an amount of substance: an Amount that is already a
@@ -219,12 +222,7 @@ namespace Empower2Asm.Core.Mapping
         // wavelength of a PDA Channel, a Max Plot…), that trace as Empower describes it.
         private static CustomInformationAggregateDocument? CustomInformation(Result result)
         {
-            bool? superseded = Text(Field(result.OtherFields, "ResultSuperseded"))?.ToUpperInvariant() switch
-            {
-                "YES" => true,
-                "NO" => false,
-                _ => null,
-            };
+            var superseded = IsSuperseded(result);
             var derived = (Field(result.OtherFields, "ProcessedChannelType") ?? "").IndexOf("Derived", StringComparison.OrdinalIgnoreCase) >= 0;
             var documents = new List<CustomInformationDocument>();
             if (superseded is bool value)
@@ -243,6 +241,15 @@ namespace Empower2Asm.Core.Mapping
 
             return documents.Count == 0 ? null : new CustomInformationAggregateDocument(documents);
         }
+
+        // Whether the Result is a Superseded Result; null when Empower doesn't say.
+        private static bool? IsSuperseded(Result result) =>
+            Text(Field(result.OtherFields, "ResultSuperseded"))?.ToUpperInvariant() switch
+            {
+                "YES" => true,
+                "NO" => false,
+                _ => null,
+            };
 
         // An Amount without a unit, which Calculated Data can't hold (see AmountWithUnit).
         private static CustomInformationAggregateDocument? PeakCustomInformation(Peak peak) =>

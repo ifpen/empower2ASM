@@ -814,9 +814,28 @@ namespace Empower2Asm.Core.Tests.Mapping
                 error.Message);
         }
 
-        private static void AssertKeptWithoutUnit(string unit)
+        // Reprocessing with the units typed again leaves the Superseded Result with the unit it had.
+        [Theory]
+        [InlineData("e:\u0013s")]
+        [InlineData("\u00B7\u00D1")]
+        public void A_Superseded_Results_Amount_whose_unit_is_not_text_is_in_its_peaks_custom_information_without_one(string unit) =>
+            AssertKeptWithoutUnit(unit, superseded: true);
+
+        private static void AssertKeptWithoutUnit(string unit, bool superseded = false)
         {
             var injection = WithCaffeine(amount: new Quantity(25, unit), concentration: new Quantity(2.5, ""));
+            if (superseded)
+            {
+                injection = injection with
+                {
+                    Results = injection.Results.Select(r => r with
+                    {
+                        OtherFields = r.OtherFields.Where(f => f.Key != "ResultSuperseded")
+                            .Append(new System.Collections.Generic.KeyValuePair<string, string>("ResultSuperseded", "Yes"))
+                            .ToDictionary(f => f.Key, f => f.Value),
+                    }).ToList(),
+                };
+            }
 
             var json = AsmJson.Serialize(InjectionMapper.Map(injection));
 
