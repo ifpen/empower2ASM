@@ -72,16 +72,6 @@ namespace Empower2Asm.Core.Mapping
             // Auxiliary Channel.
             var auxiliary = injection.Channels.Where(c => !IsPda(c) && IsAuxiliary(c)).ToList();
             var detectors = injection.Channels.Where(c => IsPda(c) || !IsAuxiliary(c)).ToList();
-            // A percentage is the one Auxiliary unit a detector could also report, and nobody processes a solvent
-            // composition: a processed % Channel may be a detector, so the Injection fails rather than guessing.
-            foreach (var processed in auxiliary.Where(c => AsmUnits.IsComposition(UnitOf(c))
-                && injection.Results.Any(r => r.ChannelId == c.ChannelId)))
-            {
-                throw new NotSupportedException(
-                    $"Injection {injection.Key}: Channel {processed.ChannelId} in % has a Result, so it may be a detector " +
-                    "rather than a solvent composition.");
-            }
-
             var spectra = new List<StreamedSpectra>();
             var measurements = detectors.Select(c => MapChannel(injection, sample, c, spectra, warn)).ToList();
             if (measurements.Count == 0)

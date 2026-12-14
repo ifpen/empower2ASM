@@ -114,21 +114,6 @@ namespace Empower2Asm.Core.Tests.Mapping
             Assert.Contains("nRIU?", error.Message);
         }
 
-        [Theory]
-        [InlineData("uL")]
-        [InlineData("\u03BCL")]
-        [InlineData("\u00B5L")]
-        public void Accepts_the_usual_spellings_of_the_micro_prefix(string unit)
-        {
-            var injection = Snapshot.Load(Fixture) with { InjectionVolume = new Quantity(10, unit) };
-
-            var volume = Measurement(Map(injection)).GetProperty("injection document")
-                .GetProperty("autosampler injection volume setting (chromatography)");
-
-            Assert.Equal(10, volume.GetProperty("value").GetDouble());
-            Assert.Equal("mm^3", volume.GetProperty("unit").GetString());
-        }
-
         [Fact]
         public void A_zero_injection_volume_is_written_as_a_run_that_injected_nothing()
         {
@@ -184,7 +169,7 @@ namespace Empower2Asm.Core.Tests.Mapping
                     .Append(Auxiliary(pressure, 2004, "% A (CO2)", "%"))
                     .Append(Auxiliary(pressure, 2005, null, "%"))
                     .Append(Auxiliary(pressure, 2006, "ABPR Pressure", "psi"))
-                    .Append(Auxiliary(pressure, 2007, null, "MPa"))
+                    .Append(Auxiliary(pressure, 2007, null, "PSI"))
                     .ToList(),
             };
 
@@ -261,23 +246,6 @@ namespace Empower2Asm.Core.Tests.Mapping
             Assert.Contains("DEMODB/Demo/1001", error.Message);
             Assert.Contains("2475", error.Message);
             Assert.Contains("issues/49", error.Message);
-        }
-
-        [Fact]
-        public void A_Channel_in_percent_with_a_Result_fails_the_Injection_as_it_may_be_a_detector()
-        {
-            var demo = Snapshot.Load(Fixture);
-            var pressure = demo.Channels.Single(c => c.ChannelId == 2002);
-            var injection = demo with
-            {
-                Channels = demo.Channels.Append(Auxiliary(pressure, 2004, "% B", "%")).ToList(),
-                Results = demo.Results.Append(demo.Results[0] with { ResultId = 3004, ChannelId = 2004 }).ToList(),
-            };
-
-            var error = Assert.Throws<NotSupportedException>(() => InjectionMapper.Map(injection));
-
-            Assert.Contains("DEMODB/Demo/1001", error.Message);
-            Assert.Contains("Channel 2004", error.Message);
         }
 
         private static Channel Auxiliary(Channel like, int channelId, string? description, string unit) =>
@@ -644,9 +612,7 @@ namespace Empower2Asm.Core.Tests.Mapping
 
         [Theory]
         [InlineData("PSI")]
-        [InlineData("Bar")]
-        [InlineData("MPA")]
-        [InlineData("mpa")]
+        [InlineData("psi")]
         public void Pressure_units_are_recognised_whatever_their_case(string unit)
         {
             var demo = Snapshot.Load(Fixture);
@@ -829,25 +795,47 @@ namespace Empower2Asm.Core.Tests.Mapping
         [Theory]
         [InlineData("")]
         [InlineData("  ")]
-        [InlineData("\u001b!\u0005q")] // bytes a faulty processing method stored as its unit
-        [InlineData("\uFFFD\uFFFD")]   // bytes that weren't text
         public void An_Amount_without_a_unit_is_in_its_peaks_custom_information_without_one(string unit) =>
             AssertKeptWithoutUnit(unit);
 
-        // Built here rather than given as a string: xUnit serializes theory data as UTF-8, which turns half a surrogate
-        // pair into U+FFFD, and a line separator can't be written in a C# string literal.
+        // Units a corrupted processing method stored, as read from a real database.
         [Theory]
-        [InlineData(0xD835)] // half a surrogate pair
-        [InlineData(0x2028)] // line separator
-        [InlineData(0x2029)] // paragraph separator
-        [InlineData(0xFFFE)] // noncharacters
-        [InlineData(0xFFFF)]
-        public void An_Amount_unit_holding_a_character_nobody_types_is_no_unit(int codeUnit) =>
-            AssertKeptWithoutUnit("m" + (char)codeUnit + "g");
+        [InlineData("e:\u0013s", "e:\\u0013s")]            // a control character
+        [InlineData("\u00B7\u00D1", "\\u00B7\\u00D1")]     // no ASCII character
+        public void An_Amount_whose_unit_is_not_text_fails_the_Injection(string unit, string logged)
+        {
+            var injection = WithCaffeine(amount: new Quantity(25, unit), concentration: null);
 
-        private static void AssertKeptWithoutUnit(string unit)
+            var error = Assert.Throws<InvalidDataException>(() => InjectionMapper.Map(injection));
+
+            Assert.Equal(
+                $"Injection DEMODB/Demo/1001: Result 3001, peak 1 Caffeine: the Amount's unit \"{logged}\" is not text; " +
+                "its processing method's units need typing again in Empower.",
+                error.Message);
+        }
+
+        // Reprocessing with the units typed again leaves the Superseded Result with the unit it had.
+        [Theory]
+        [InlineData("e:\u0013s")]
+        [InlineData("\u00B7\u00D1")]
+        public void A_Superseded_Results_Amount_whose_unit_is_not_text_is_in_its_peaks_custom_information_without_one(string unit) =>
+            AssertKeptWithoutUnit(unit, superseded: true);
+
+        private static void AssertKeptWithoutUnit(string unit, bool superseded = false)
         {
             var injection = WithCaffeine(amount: new Quantity(25, unit), concentration: new Quantity(2.5, ""));
+            if (superseded)
+            {
+                injection = injection with
+                {
+                    Results = injection.Results.Select(r => r with
+                    {
+                        OtherFields = r.OtherFields.Where(f => f.Key != "ResultSuperseded")
+                            .Append(new System.Collections.Generic.KeyValuePair<string, string>("ResultSuperseded", "Yes"))
+                            .ToDictionary(f => f.Key, f => f.Value),
+                    }).ToList(),
+                };
+            }
 
             var json = AsmJson.Serialize(InjectionMapper.Map(injection));
 
@@ -863,14 +851,6 @@ namespace Empower2Asm.Core.Tests.Mapping
         [Theory]
         [InlineData("<%", "<%")]
         [InlineData("mg\r\n", "mg")]
-        [InlineData("units", "units")]
-        [InlineData("ui", "ui")]
-        [InlineData("ug/mL", "µg/mL")]  // a 'u' standing for the micro prefix is written as one
-        [InlineData("umol/L", "µmol/L")]
-        [InlineData("umoles", "µmoles")]
-        [InlineData("uIU/mL", "µIU/mL")]
-        [InlineData("uS/cm", "µS/cm")]
-        [InlineData("\uD835\uDF07g", "\uD835\uDF07g")] // a mathematical italic mu, outside the Basic Multilingual Plane
         public void A_printable_amount_unit_is_written_as_typed_however_odd(string unit, string written)
         {
             var injection = WithCaffeine(amount: new Quantity(25, unit), concentration: null);

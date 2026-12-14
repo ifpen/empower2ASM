@@ -171,7 +171,7 @@ empower2asm export --all-projects --from -7d --to 0d --output D:\asm --database 
 
 ### Invalid values
 
-An Injection whose Sample Identifier is blank, whether it comes from Empower or from a Site Extension, fails with a log line saying so ([ADR 0003](docs/adr/0003-core-refuses-invalid-values.md)).
+An Injection whose Sample Identifier is blank, whether it comes from Empower or from a Site Extension, fails with a log line saying so ([ADR 0003](docs/adr/0003-core-refuses-invalid-values.md)). So does an Injection with an Amount whose unit is not text, as a corrupted processing method stores: the log line names the Result and the peak, and the processing method's units are typed again in Empower before reprocessing. A Superseded Result with such a unit doesn't fail: its Amount is written without a unit ([ADR 0006](docs/adr/0006-calculated-data-never-carries-a-false-unit.md)).
 
 An injection volume of zero is valid: it is a run that injects nothing, such as a system or test run (a dwell-volume test, a shutdown run). Such an Injection is converted like any other, with an injection volume of 0 mm³.
 
