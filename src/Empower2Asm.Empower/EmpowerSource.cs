@@ -61,7 +61,7 @@ namespace Empower2Asm.Empower
 
         /// <inheritdoc />
         public IReadOnlyList<InjectionKey> FindInjections(string project, InjectionQuery query) =>
-            _connection.InProject(project, () => FindIds(query)
+            _connection.InProject(project, () => FindIds(project, query)
                 .Distinct()
                 .OrderBy(id => id)
                 .Select(id => new InjectionKey(Database, project, id))
@@ -79,16 +79,12 @@ namespace Empower2Asm.Empower
             return _connection.InProject(key.Project, () => ReadInjection(key));
         }
 
-        private static IEnumerable<int> FindIds(InjectionQuery query)
+        private static IEnumerable<int> FindIds(string project, InjectionQuery query)
         {
             switch (query)
             {
                 case InjectionQuery.Injections ids:
-                    return FetchInjections(viewer =>
-                    {
-                        viewer.Criteria = mtkCriteria.mtkIds;
-                        viewer.Ids = Viewers.IdsOf(ids.InjectionIds.ToArray());
-                    }).Select(i => i.ID);
+                    return FindByIds(project, ids.InjectionIds);
 
                 case InjectionQuery.SampleSet set:
                     return FetchInjections(viewer => Viewers.Search(viewer, Viewers.FieldsOf(mtkFieldType.mtkInjection, new[] { "InjectionId" }),
@@ -106,6 +102,24 @@ namespace Empower2Asm.Empower
                 default:
                     throw new NotSupportedException($"Unknown query {query}.");
             }
+        }
+
+        /// <summary>The Injections with these IDs. An ID the Project doesn't hold fails the selection, naming it.</summary>
+        private static IEnumerable<int> FindByIds(string project, IReadOnlyCollection<int> ids)
+        {
+            // No search condition would select every Injection of the Project.
+            if (ids.Count == 0)
+            {
+                return Enumerable.Empty<int>();
+            }
+
+            var found = FetchInjections(viewer => Viewers.SearchIds(viewer, Viewers.FieldsOf(mtkFieldType.mtkInjection, new[] { "InjectionId" }), ids))
+                .Select(i => i.ID)
+                .ToList();
+            var absent = ids.Except(found).ToList();
+            return absent.Count == 0
+                ? found
+                : throw new EmpowerException($"Project '{project}' holds no Injection {string.Join(", ", absent)}.");
         }
 
         /// <summary>
@@ -142,12 +156,7 @@ namespace Empower2Asm.Empower
             var missing = raw.Select(i => i.ID).Where(id => !formatted.ContainsKey(id)).Distinct().ToArray();
             if (missing.Length > 0)
             {
-                foreach (var injection in FetchInjections(viewer =>
-                {
-                    viewer.Fields = Fields();
-                    viewer.Criteria = mtkCriteria.mtkIds;
-                    viewer.Ids = Viewers.IdsOf(missing);
-                }, format: true))
+                foreach (var injection in FetchInjections(viewer => Viewers.SearchIds(viewer, Fields(), missing), format: true))
                 {
                     formatted[injection.ID] = injection;
                 }
@@ -199,11 +208,7 @@ namespace Empower2Asm.Empower
             MillenniumToolkit.Injection FetchOne(bool format)
             {
                 var found = FetchInjections(viewer =>
-                {
-                    viewer.Fields = Viewers.FieldsOf(mtkFieldType.mtkInjection, injectionFields);
-                    viewer.Criteria = mtkCriteria.mtkIds;
-                    viewer.Ids = Viewers.IdsOf(key.InjectionId);
-                }, format);
+                    Viewers.SearchIds(viewer, Viewers.FieldsOf(mtkFieldType.mtkInjection, injectionFields), new[] { key.InjectionId }), format);
                 return found.Count switch
                 {
                     1 => found[0],

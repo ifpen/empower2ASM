@@ -43,20 +43,31 @@ namespace Empower2Asm.Empower
             return collection;
         }
 
-        /// <summary>One search condition, combined with the previous ones by AND.</summary>
-        public static SearchField Condition(mtkFieldType type, string name, mtkOperator op, object condition) =>
+        /// <summary>One search condition, combined with the previous ones by AND, or by OR when <paramref name="or"/>.</summary>
+        public static SearchField Condition(mtkFieldType type, string name, mtkOperator op, object condition, bool or = false) =>
             new SearchField
             {
                 Type = type,
                 Name = name,
                 Operator = op,
                 Condition = System.Convert.ToString(condition, CultureInfo.InvariantCulture),
-                Logic = mtkLogic.mtkAnd,
+                Logic = or ? mtkLogic.mtkOr : mtkLogic.mtkAnd,
             };
 
         /// <summary>
-        /// Makes the viewer fetch <paramref name="fields"/> found by the conditions, combined by AND. The viewer takes
-        /// <paramref name="fields"/>, with each searched field added; every condition is on that field type.
+        /// Makes the viewer fetch <paramref name="fields"/> of the Injections with these IDs (at least one), by a search
+        /// on InjectionId: the first condition is AND, each later one OR, and the search returns the row of every ID
+        /// the Project holds (checked on a real database with up to 1,000 IDs). Fetching the same rows by an ID list
+        /// (mtkIds) costs about 0.2 s per row instead of a few milliseconds, and fails whole on an ID the Project
+        /// doesn't hold.
+        /// </summary>
+        public static void SearchIds(InjectionViewer viewer, Fields fields, IReadOnlyCollection<int> ids) =>
+            Search(viewer, fields, ids.Select((id, i) => Condition(mtkFieldType.mtkInjection, "InjectionId", mtkOperator.mtkEQ, id, or: i > 0)).ToArray());
+
+        /// <summary>
+        /// Makes the viewer fetch <paramref name="fields"/> found by the conditions, combined as each one's Logic says.
+        /// The viewer takes <paramref name="fields"/>, with each searched field added; every condition is on that field
+        /// type.
         /// </summary>
         public static void Search(InjectionViewer viewer, Fields fields, params SearchField[] conditions)
         {

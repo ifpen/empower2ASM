@@ -108,13 +108,8 @@ namespace Empower2Asm.Empower
         {
             Injections Fetch(bool format)
             {
-                var viewer = new InjectionViewer
-                {
-                    Fields = Viewers.AllFields(mtkFieldType.mtkInjection),
-                    Criteria = mtkCriteria.mtkIds,
-                    Ids = Viewers.IdsOf(injectionId),
-                    FormatData = format,
-                };
+                var viewer = new InjectionViewer { FormatData = format };
+                Viewers.SearchIds(viewer, Viewers.AllFields(mtkFieldType.mtkInjection), new[] { injectionId });
                 return viewer.Fetch();
             }
 
