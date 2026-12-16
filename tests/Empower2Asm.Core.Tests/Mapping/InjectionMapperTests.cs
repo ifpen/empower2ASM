@@ -471,6 +471,56 @@ namespace Empower2Asm.Core.Tests.Mapping
             AsmSchema.AssertValid(AsmJson.Serialize(InjectionMapper.Map(Recorded(injectionId))));
         }
 
+        // Each written Peak whose integration type has a lowercase letter, as <ResultId>/<peak number>, and each Result's
+        // Calibration, as <ResultId>=<CalibrationId>.
+        [Theory]
+        [InlineData(1751, "2284/1", "2265=2131 2284=2131")]
+        // Unknown peaks among the hand-integrated ones, next to Missing Peaks and Groups.
+        [InlineData(2443, "2679/3 2679/5 2679/6 2679/7 2679/8 2679/9 2679/10 2679/11 2679/12 2679/13 2679/14 2679/15 2679/16 2679/17 2679/19 2679/20 2679/21",
+            "2663=2627 2679=2627")]
+        // Results with a Calibration and no Amount (6122, only Unknown peaks).
+        [InlineData(4194, "5600/4 5600/5 5600/6 5872/4 5872/5",
+            "4912=4722 4914=4735 5503=5366 5504=5379 5600=5366 5871=5799 5872=5787 5873=5799 5874=5799 6122=6016 6123=6028")]
+        public void A_recorded_Injection_says_which_Peaks_were_integrated_by_hand_and_each_Results_Calibration(
+            int injectionId, string manuallyIntegrated, string calibrations)
+        {
+            var json = AsmJson.Serialize(InjectionMapper.Map(Recorded(injectionId)));
+
+            var processed = MeasurementAggregate(JsonDocument.Parse(json).RootElement).GetProperty("measurement document").EnumerateArray()
+                .Where(m => m.TryGetProperty("processed data aggregate document", out _))
+                .SelectMany(ProcessedData)
+                .ToList();
+            var peaks = processed
+                .Where(p => p.TryGetProperty("peak list", out _))
+                .SelectMany(p => p.GetProperty("peak list").GetProperty("peak").EnumerateArray())
+                .ToList();
+            Assert.All(peaks, p => Assert.NotEqual(false, FindCustomInformation(p, "manually integrated")?.GetProperty("scalar boolean datum").GetBoolean()));
+            Assert.Equal(
+                manuallyIntegrated.Split(' '),
+                peaks.Where(p => FindCustomInformation(p, "manually integrated") != null)
+                    .Select(p => Suffix(p.GetProperty("identifier").GetString()!, 2)));
+            Assert.Equal(
+                calibrations.Split(' ').OrderBy(c => c, StringComparer.Ordinal),
+                processed
+                    .Select(p => Suffix(p.GetProperty("processed data identifier").GetString()!, 1) + "="
+                        + CustomInformation(p, "calibration identifier").GetProperty("scalar string datum").GetString())
+                    .OrderBy(c => c, StringComparer.Ordinal));
+            AsmSchema.AssertValid(json);
+        }
+
+        [Fact]
+        public void An_Injection_whose_Empower_gives_neither_writes_neither_manual_integration_nor_Calibration()
+        {
+            var processed = ProcessedData(Measurement(Map(Snapshot.Load(Fixture))))[0];
+
+            Assert.Null(FindCustomInformation(processed, "calibration identifier"));
+            Assert.Null(FindCustomInformation(processed.GetProperty("peak list").GetProperty("peak")[0], "manually integrated"));
+        }
+
+        // The last segments of an identifier.
+        private static string Suffix(string identifier, int segments) =>
+            string.Join("/", identifier.Split('/').Skip(identifier.Split('/').Length - segments));
+
         [Theory]
         [InlineData("MWD: Signal A, 226 nm/Bw:4 nm", 226.0, 4.0)]
         [InlineData("VWD: Signal A, 242 nm", 242.0, null)]
@@ -646,7 +696,7 @@ namespace Empower2Asm.Core.Tests.Mapping
         }
 
         [Fact]
-        public void A_recorded_Result_names_its_processing_method_and_says_whether_it_is_superseded()
+        public void A_recorded_Result_names_its_processing_method_and_is_not_said_to_be_superseded()
         {
             var json = AsmJson.Serialize(InjectionMapper.Map(Recorded(1783)));
 
@@ -656,9 +706,7 @@ namespace Empower2Asm.Core.Tests.Mapping
             var processing = processed.GetProperty("data processing document");
             Assert.Equal("2129", processing.GetProperty("method identifier").GetString());
             Assert.False(processing.TryGetProperty("method version", out _));
-            var superseded = Assert.Single(processed.GetProperty("custom information aggregate document").GetProperty("custom information document").EnumerateArray());
-            Assert.Equal("superseded", superseded.GetProperty("datum label").GetString());
-            Assert.False(superseded.GetProperty("scalar boolean datum").GetBoolean());
+            Assert.Null(FindCustomInformation(processed, "superseded"));
             Assert.All(measurements.Skip(1), m => Assert.False(m.TryGetProperty("processed data aggregate document", out _)));
             AsmSchema.AssertValid(json);
         }
@@ -1030,12 +1078,11 @@ namespace Empower2Asm.Core.Tests.Mapping
 
             var processed = ProcessedData(Measurement(JsonDocument.Parse(json).RootElement));
             Assert.Equal(
-                new (string?, string?, bool)[] { ("DEMODB/Demo/1001/2001/3001", "3", true), ("DEMODB/Demo/1001/2001/3002", "4", false) },
+                new (string?, string?, bool?)[] { ("DEMODB/Demo/1001/2001/3001", "3", true), ("DEMODB/Demo/1001/2001/3002", "4", null) },
                 processed.Select(p => (
                     p.GetProperty("processed data identifier").GetString(),
                     p.GetProperty("data processing document").GetProperty("method version").GetString(),
-                    p.GetProperty("custom information aggregate document").GetProperty("custom information document")[0]
-                        .GetProperty("scalar boolean datum").GetBoolean())));
+                    FindCustomInformation(p, "superseded")?.GetProperty("scalar boolean datum").GetBoolean())));
             AsmSchema.AssertValid(json);
         }
 
@@ -1108,8 +1155,8 @@ namespace Empower2Asm.Core.Tests.Mapping
 
         [Theory]
         [InlineData("yes", true)]
-        [InlineData("NO", false)]
-        public void The_superseded_flag_is_read_whatever_its_case(string reported, bool superseded)
+        [InlineData("NO", null)]
+        public void The_superseded_flag_is_read_whatever_its_case_and_written_only_when_true(string reported, bool? superseded)
         {
             var demo = Snapshot.Load(Fixture);
             var result = demo.Results[0] with
@@ -1119,8 +1166,7 @@ namespace Empower2Asm.Core.Tests.Mapping
 
             var processed = ProcessedData(Measurement(Map(demo with { Results = new[] { result } })))[0];
 
-            Assert.Equal(superseded, processed.GetProperty("custom information aggregate document")
-                .GetProperty("custom information document")[0].GetProperty("scalar boolean datum").GetBoolean());
+            Assert.Equal(superseded, FindCustomInformation(processed, "superseded")?.GetProperty("scalar boolean datum").GetBoolean());
         }
 
         private static (string?, string?) Source(JsonElement calculated)
@@ -1159,8 +1205,15 @@ namespace Empower2Asm.Core.Tests.Mapping
                 .GetProperty("measurement document")[0];
 
         private static JsonElement CustomInformation(JsonElement document, string label) =>
-            document.GetProperty("custom information aggregate document").GetProperty("custom information document").EnumerateArray()
-                .Single(c => c.GetProperty("datum label").GetString() == label);
+            FindCustomInformation(document, label) ?? throw new Xunit.Sdk.XunitException($"No custom information {label}.");
+
+        private static JsonElement? FindCustomInformation(JsonElement document, string label) =>
+            document.TryGetProperty("custom information aggregate document", out var aggregate)
+                ? aggregate.GetProperty("custom information document").EnumerateArray()
+                    .Where(c => c.GetProperty("datum label").GetString() == label)
+                    .Select(c => (JsonElement?)c)
+                    .SingleOrDefault()
+                : null;
 
         private static JsonElement PdaMeasurement(JsonElement root) =>
             MeasurementAggregate(root).GetProperty("measurement document").EnumerateArray()

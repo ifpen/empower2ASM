@@ -47,7 +47,7 @@ namespace Empower2Asm.Core.Mapping
             // An Amount labelled with bytes that weren't text comes from a corrupted processing method: an invalid value
             // (ADR 0003, ADR 0006), fixed in Empower by typing the units again and reprocessing. The Superseded Result that
             // reprocessing leaves keeps its unit, so there the Amount is only one without a unit (AmountWithUnit).
-            foreach (var p in peaks.Where(p => IsSuperseded(result) != true
+            foreach (var p in peaks.Where(p => !IsSuperseded(result)
                 && p.Peak.Amount is Quantity amount && AsmUnits.IsNotText(amount.Unit)))
             {
                 var named = $"{p.Number.ToString(CultureInfo.InvariantCulture)} {p.Peak.Name}".TrimEnd();
@@ -263,19 +263,26 @@ namespace Empower2Asm.Core.Mapping
 
         private static double Number(decimal value) => (double)(value / 1.0000000000000000000000000000m);
 
-        // ASM has no slot for either, so they are said in custom information: whether the Result is a Superseded Result,
-        // left out when Empower doesn't say, and, for a Result processed from a trace derived from its Channel (one
-        // wavelength of a PDA Channel, a Max Plot…), that trace as Empower describes it.
+        // ASM has no slot for any of these, so they are said in custom information: that the Result is a Superseded
+        // Result, only when it is, as every flag there; its Calibration, whenever Empower gives one, Amounts or not; and,
+        // for a Result processed from a trace derived from its Channel (one wavelength of a PDA Channel, a Max Plot…),
+        // that trace as Empower describes it.
         private static CustomInformationAggregateDocument? CustomInformation(Result result)
         {
-            var superseded = IsSuperseded(result);
             var derived = (Field(result.OtherFields, "ProcessedChannelType") ?? "").IndexOf("Derived", StringComparison.OrdinalIgnoreCase) >= 0;
             var documents = new List<CustomInformationDocument>();
-            if (superseded is bool value)
+            if (IsSuperseded(result))
             {
                 documents.Add(new CustomInformationDocument(
                     datumLabel: "superseded",
-                    scalarBooleanDatum: value));
+                    scalarBooleanDatum: true));
+            }
+
+            if (Text(Field(result.OtherFields, "CalibrationId")) is string calibration)
+            {
+                documents.Add(new CustomInformationDocument(
+                    datumLabel: "calibration identifier",
+                    scalarStringDatum: calibration));
             }
 
             if (derived && Text(Field(result.OtherFields, "ProcessedChanDesc")) is string trace)
@@ -288,25 +295,37 @@ namespace Empower2Asm.Core.Mapping
             return documents.Count == 0 ? null : new CustomInformationAggregateDocument(documents);
         }
 
-        // Whether the Result is a Superseded Result; null when Empower doesn't say.
-        private static bool? IsSuperseded(Result result) =>
-            Text(Field(result.OtherFields, "ResultSuperseded"))?.ToUpperInvariant() switch
-            {
-                "YES" => true,
-                "NO" => false,
-                _ => null,
-            };
+        // Whether Empower says the Result is a Superseded Result.
+        private static bool IsSuperseded(Result result) =>
+            string.Equals(Text(Field(result.OtherFields, "ResultSuperseded")), "Yes", StringComparison.OrdinalIgnoreCase);
 
-        // An Amount without a unit, which Calculated Data can't hold (see AmountWithUnit).
-        private static CustomInformationAggregateDocument? PeakCustomInformation(Peak peak) =>
-            peak.Amount is Quantity amount && AmountWithUnit(peak) == null
-                ? new CustomInformationAggregateDocument(new List<CustomInformationDocument>
-                {
-                    new CustomInformationDocument(
-                        datumLabel: "amount",
-                        scalarDoubleDatum: amount.Value),
-                })
-                : null;
+        // What ASM has no slot for: that the Peak is a Manually Integrated Peak, only when it is, and an Amount without a
+        // unit, which Calculated Data can't hold (see AmountWithUnit).
+        private static CustomInformationAggregateDocument? PeakCustomInformation(Peak peak)
+        {
+            var documents = new List<CustomInformationDocument>();
+            if (IsManuallyIntegrated(peak))
+            {
+                documents.Add(new CustomInformationDocument(
+                    datumLabel: "manually integrated",
+                    scalarBooleanDatum: true));
+            }
+
+            if (peak.Amount is Quantity amount && AmountWithUnit(peak) == null)
+            {
+                documents.Add(new CustomInformationDocument(
+                    datumLabel: "amount",
+                    scalarDoubleDatum: amount.Value));
+            }
+
+            return documents.Count == 0 ? null : new CustomInformationAggregateDocument(documents);
+        }
+
+        // Empower writes a peak's integration type as one letter for its start and one for its end, lowercase for an
+        // end placed by hand: a lowercase letter makes a Manually Integrated Peak. Empower's Manual mark on the Result
+        // says nothing of it (see Manually Integrated Peak in CONTEXT.md).
+        private static bool IsManuallyIntegrated(Peak peak) =>
+            (Field(peak.OtherFields, "IntType") ?? "").Any(char.IsLower);
 
         private static string? Field(IReadOnlyDictionary<string, string> fields, string name) =>
             fields.TryGetValue(name, out var value) ? value : null;
