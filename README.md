@@ -52,7 +52,7 @@ Running against Empower also needs an Empower client installed on the machine an
 
 ## Reading Empower
 
-Every command logs in to Empower with a generic credential from Windows Credential Manager, never with a password on the command line, in a file or in an environment variable. A credential belongs to one Windows account: log in as the Windows account that will run the converter and create it once, with a dedicated read-only Empower account (`cmdkey` prompts for the password):
+Every command that reads Empower logs in with a generic credential from Windows Credential Manager, never with a password on the command line, in a file or in an environment variable. A credential belongs to one Windows account: log in as the Windows account that will run the converter and create it once, with a dedicated read-only Empower account (`cmdkey` prompts for the password):
 
 ```powershell
 cmdkey /generic:empower2asm /user:<empower user> /pass
@@ -184,6 +184,20 @@ DB/Project/101 FAILED: not valid against the liquid chromatography schema REC/20
 ```
 
 `…/` stands for the path to the Measurements, `/liquid chromatography aggregate document/liquid chromatography document/0/measurement aggregate document/`. Every error is appended to a file beside the log, named after it with `.schema-errors.txt` for extension: one block per Injection, one line per error, with its place in the document, the schema keyword that failed, its message and its place in the schema. Where the schema offers alternatives, such as one per detector, the errors of the alternative the document most probably meant come first, then those of the others.
+
+### Checking documents against their chromatogram
+
+`verify` checks ASM Documents already written, each against itself, and needs no Empower login. A document valid against the schema can still pair a peak list with the wrong time base or Channel; `verify` checks the arithmetic a chromatogram and its own peak list satisfy, per Measurement and peak:
+
+- each peak's retention time is between its start and its end, and all three are within the Measurement's time range;
+- the number of points matches the sampling rate over that range, allowing for Empower's rounding of times;
+- within a Processed Data, each peak's area over its relative area, and its height over its relative height, is the same for every peak.
+
+```powershell
+empower2asm verify --in D:\asm
+```
+
+It reads every `*.json` under the folder and prints one line per broken invariant, naming the document, the peak or Measurement, the invariant and its values. It never changes a document, and exits with `0` when nothing is broken, `1` otherwise. `export` doesn't run it.
 
 ### Dates and time zones
 

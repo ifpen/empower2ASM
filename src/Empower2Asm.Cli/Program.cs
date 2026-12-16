@@ -35,8 +35,11 @@ Commands:
       <selection> is as for export.
       --start/--end keep only that part of each Injection, in minutes (PDA spectra are large: use them for fixtures).
       --anonymise writes the snapshots as database EMPOWER, Project Fixtures, without names (for test fixtures).
+  verify --in <folder>                       Check every ASM Document under a folder against its own chromatogram:
+                                             each line names a document, a peak or Measurement, and an invariant it breaks.
+      Needs no Empower login. Exit code: 0 nothing broken, 1 an invariant broken or a document unreadable.
 
-Every command logs in to Empower as export does, and takes:
+Every other command logs in to Empower as export does, and takes:
   --database   Empower database name (default: the local service).
   --credential Windows Credential Manager generic credential holding the Empower user (default: empower2asm).";
 
@@ -55,6 +58,11 @@ Every command logs in to Empower as export does, and takes:
                 if (args[0] == "export")
                 {
                     return Export(options);
+                }
+
+                if (args[0] == "verify")
+                {
+                    return Verify(options.Required("in"));
                 }
 
                 var login = ReadLogin(options, Console.Error.WriteLine);
@@ -117,6 +125,7 @@ Every command logs in to Empower as export does, and takes:
         private static string[] AllowedOptions(string command) => command switch
         {
             "export" => new[] { "project", "all-projects", "injections", "sample-set", "result-set", "from", "to", "output", "log", "database", "credential" },
+            "verify" => new[] { "in" },
             "projects" => LoginOptions,
             "fields" => LoginOptions.Concat(new[] { "project" }).ToArray(),
             "injections" => LoginOptions.Concat(new[] { "project", "since" }).ToArray(),
@@ -172,6 +181,38 @@ Every command logs in to Empower as export does, and takes:
             }
 
             Console.Error.WriteLine($"{keys.Count - failed} recorded, {failed} failed.");
+            return failed == 0 ? 0 : 1;
+        }
+
+        private static int Verify(string folder)
+        {
+            var root = System.IO.Path.GetFullPath(folder);
+            var documents = System.IO.Directory.EnumerateFiles(root, "*.json", System.IO.SearchOption.AllDirectories)
+                .OrderBy(f => f, StringComparer.Ordinal)
+                .ToList();
+            var failed = 0;
+            foreach (var document in documents)
+            {
+                var name = document.Substring(root.Length).TrimStart(System.IO.Path.DirectorySeparatorChar);
+                try
+                {
+                    var broken = Core.Verification.AsmDocumentCheck.Check(document);
+                    foreach (var invariant in broken)
+                    {
+                        Console.WriteLine($"{name}: {invariant}");
+                    }
+
+                    failed += broken.Count > 0 ? 1 : 0;
+                }
+                // A file that can't be read as an ASM Document leaves the others to check.
+                catch (Exception e)
+                {
+                    failed++;
+                    Console.WriteLine($"{name}: FAILED: {Core.Exporting.Exporter.Describe(e)}");
+                }
+            }
+
+            Console.Error.WriteLine($"{documents.Count} document(s) checked, {failed} with a broken invariant or unreadable.");
             return failed == 0 ? 0 : 1;
         }
 
