@@ -471,6 +471,56 @@ namespace Empower2Asm.Core.Tests.Mapping
             AsmSchema.AssertValid(AsmJson.Serialize(InjectionMapper.Map(Recorded(injectionId))));
         }
 
+        // Each written Peak whose integration type has a lowercase letter, as <ResultId>/<peak number>, and each Result's
+        // Calibration, as <ResultId>=<CalibrationId>.
+        [Theory]
+        [InlineData(1751, "2284/1", "2265=2131 2284=2131")]
+        // Unknown peaks among the hand-integrated ones, next to Missing Peaks and Groups.
+        [InlineData(2443, "2679/3 2679/5 2679/6 2679/7 2679/8 2679/9 2679/10 2679/11 2679/12 2679/13 2679/14 2679/15 2679/16 2679/17 2679/19 2679/20 2679/21",
+            "2663=2627 2679=2627")]
+        // Results with a Calibration and no Amount (6122, only Unknown peaks).
+        [InlineData(4194, "5600/4 5600/5 5600/6 5872/4 5872/5",
+            "4912=4722 4914=4735 5503=5366 5504=5379 5600=5366 5871=5799 5872=5787 5873=5799 5874=5799 6122=6016 6123=6028")]
+        public void A_recorded_Injection_says_which_Peaks_were_integrated_by_hand_and_each_Results_Calibration(
+            int injectionId, string manuallyIntegrated, string calibrations)
+        {
+            var json = AsmJson.Serialize(InjectionMapper.Map(Recorded(injectionId)));
+
+            var processed = MeasurementAggregate(JsonDocument.Parse(json).RootElement).GetProperty("measurement document").EnumerateArray()
+                .Where(m => m.TryGetProperty("processed data aggregate document", out _))
+                .SelectMany(ProcessedData)
+                .ToList();
+            var peaks = processed
+                .Where(p => p.TryGetProperty("peak list", out _))
+                .SelectMany(p => p.GetProperty("peak list").GetProperty("peak").EnumerateArray())
+                .ToList();
+            Assert.All(peaks, p => Assert.NotEqual(false, FindCustomInformation(p, "manually integrated")?.GetProperty("scalar boolean datum").GetBoolean()));
+            Assert.Equal(
+                manuallyIntegrated.Split(' '),
+                peaks.Where(p => FindCustomInformation(p, "manually integrated") != null)
+                    .Select(p => Suffix(p.GetProperty("identifier").GetString()!, 2)));
+            Assert.Equal(
+                calibrations.Split(' ').OrderBy(c => c, StringComparer.Ordinal),
+                processed
+                    .Select(p => Suffix(p.GetProperty("processed data identifier").GetString()!, 1) + "="
+                        + CustomInformation(p, "calibration identifier").GetProperty("scalar string datum").GetString())
+                    .OrderBy(c => c, StringComparer.Ordinal));
+            AsmSchema.AssertValid(json);
+        }
+
+        [Fact]
+        public void An_Injection_whose_Empower_gives_neither_writes_neither_manual_integration_nor_Calibration()
+        {
+            var processed = ProcessedData(Measurement(Map(Snapshot.Load(Fixture))))[0];
+
+            Assert.Null(FindCustomInformation(processed, "calibration identifier"));
+            Assert.Null(FindCustomInformation(processed.GetProperty("peak list").GetProperty("peak")[0], "manually integrated"));
+        }
+
+        // The last segments of an identifier.
+        private static string Suffix(string identifier, int segments) =>
+            string.Join("/", identifier.Split('/').Skip(identifier.Split('/').Length - segments));
+
         [Theory]
         [InlineData("MWD: Signal A, 226 nm/Bw:4 nm", 226.0, 4.0)]
         [InlineData("VWD: Signal A, 242 nm", 242.0, null)]

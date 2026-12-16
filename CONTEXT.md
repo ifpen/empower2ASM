@@ -58,6 +58,14 @@ A named collection of Results produced by processing a Sample Set together.
 **Peak**:
 An integrated chromatographic peak within a Result.
 
+**Manually Integrated Peak**:
+A Peak whose start or end an Empower user placed by hand rather than leaving it to the processing method. Empower marks each end placed by hand with a lowercase letter in the peak's integration type. Not what Empower's Manual mark on a Result says: a Result marked Manual may have no Manually Integrated Peak. The ASM Document says which Peaks are manually integrated, and says nothing of the others.
+_Avoid_: Manual peak, manual Result
+
+**Calibration**:
+The calibration Empower used to turn a Result's peaks into Amounts, named by the identifier Empower gives it. The ASM Document names each Result's Calibration whenever Empower gives one, even when no Peak has an Amount; never its fit type, which Empower does not give.
+_Avoid_: Calibration curve (one component's curve within it)
+
 **Amount**:
 A Peak's quantity of its component, as calibrated by the processing method, in the unit typed there, already multiplied by its Result's Empower dilution: Empower reads the calibration curve, then applies the dilution. A processing method may have none typed: such an Amount has no unit, which is not the same as being dimensionless. A unit that is not text (a control character, or no ASCII character at all) comes from a corrupted processing method and fails its Injection, unless its Result is a Superseded Result, whose Amount is then one without a unit.
 
