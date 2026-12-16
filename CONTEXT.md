@@ -38,7 +38,7 @@ _Avoid_: Signal, trace
 A Channel recording what a detector measured of the sample (absorbance, refractive index, …). Each becomes a Measurement.
 
 **PDA Channel**:
-A Detector Channel recording a full absorbance spectrum at every time point, which Empower marks as a 3D Channel. Told by that mark, never by its unit. Its Measurement holds its spectra, always, rather than a chromatogram; a PDA Channel whose spectra can't be had, or that isn't in absorbance, fails the Injection.
+A Detector Channel recording a full absorbance spectrum at every time point, which Empower marks as a 3D Channel. Told by that mark, never by its unit. Its Measurement holds its spectra, always, rather than a chromatogram; a PDA Channel whose spectra can't be had, or that isn't in absorbance, fails the Injection. Its spectra are at the times Empower gives them, which its own extraction of a wavelength also uses; on some detectors they drift from an even spacing by rounding.
 _Avoid_: 3D Channel (Empower's word, which also covers 3D fluorescence), DAD
 
 **Auxiliary Channel**:
