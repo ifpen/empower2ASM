@@ -71,6 +71,36 @@ namespace Empower2Asm.IntegrationTests
         }
 
         [EmpowerFact]
+        public void Finds_the_Injections_with_the_given_IDs()
+        {
+            var project = Settings.Project!;
+            var first = _connection.Source.FindInjections(project, Settings.Query).FirstOrDefault();
+            Assert.True(first != null, "The window holds no Injection: set EMPOWER_IT_FROM/EMPOWER_IT_TO to a window with some.");
+            var injection = first!.InjectionId;
+            var sampleSet = _connection.SampleSetsOf(project, injection).TryGetValue(injection, out var set) ? set : null;
+            Assert.True(sampleSet != null, $"Injection {injection}, the window's first, has no Sample Set: set EMPOWER_IT_FROM/EMPOWER_IT_TO to a window whose first Injection was acquired in one.");
+            var members = _connection.Source.FindInjections(project, new InjectionQuery.SampleSet(sampleSet!.Value)).Select(k => k.InjectionId).ToArray();
+            var ids = members.Where((_, i) => i % 2 == 0).ToArray();
+            Assert.True(ids.Length > 1, $"Sample Set {sampleSet} holds fewer than three Injections: set EMPOWER_IT_FROM/EMPOWER_IT_TO to a window whose first Injection's Sample Set holds more.");
+
+            var found = _connection.Source.FindInjections(project, new InjectionQuery.Injections(ids)).Select(k => k.InjectionId);
+
+            Assert.Equal(ids, found);
+        }
+
+        [EmpowerFact]
+        public void An_Injection_ID_the_Project_does_not_hold_fails_the_selection_naming_it()
+        {
+            var project = Settings.Project!;
+            var held = _connection.Source.FindInjections(project, Settings.Query).First().InjectionId;
+
+            var error = Assert.Throws<EmpowerException>(() =>
+                _connection.Source.FindInjections(project, new InjectionQuery.Injections(new[] { held, int.MaxValue })));
+
+            Assert.Contains($"holds no Injection {int.MaxValue}.", error.Message);
+        }
+
+        [EmpowerFact]
         public void Finds_the_Injections_of_a_Result_Set()
         {
             var (project, resultSet) = new[] { Settings.Project!, Settings.ElsdProject! }.Distinct()
