@@ -646,7 +646,7 @@ namespace Empower2Asm.Core.Tests.Mapping
         }
 
         [Fact]
-        public void A_recorded_Result_names_its_processing_method_and_says_whether_it_is_superseded()
+        public void A_recorded_Result_names_its_processing_method_and_is_not_said_to_be_superseded()
         {
             var json = AsmJson.Serialize(InjectionMapper.Map(Recorded(1783)));
 
@@ -656,9 +656,7 @@ namespace Empower2Asm.Core.Tests.Mapping
             var processing = processed.GetProperty("data processing document");
             Assert.Equal("2129", processing.GetProperty("method identifier").GetString());
             Assert.False(processing.TryGetProperty("method version", out _));
-            var superseded = Assert.Single(processed.GetProperty("custom information aggregate document").GetProperty("custom information document").EnumerateArray());
-            Assert.Equal("superseded", superseded.GetProperty("datum label").GetString());
-            Assert.False(superseded.GetProperty("scalar boolean datum").GetBoolean());
+            Assert.Null(FindCustomInformation(processed, "superseded"));
             Assert.All(measurements.Skip(1), m => Assert.False(m.TryGetProperty("processed data aggregate document", out _)));
             AsmSchema.AssertValid(json);
         }
@@ -1030,12 +1028,11 @@ namespace Empower2Asm.Core.Tests.Mapping
 
             var processed = ProcessedData(Measurement(JsonDocument.Parse(json).RootElement));
             Assert.Equal(
-                new (string?, string?, bool)[] { ("DEMODB/Demo/1001/2001/3001", "3", true), ("DEMODB/Demo/1001/2001/3002", "4", false) },
+                new (string?, string?, bool?)[] { ("DEMODB/Demo/1001/2001/3001", "3", true), ("DEMODB/Demo/1001/2001/3002", "4", null) },
                 processed.Select(p => (
                     p.GetProperty("processed data identifier").GetString(),
                     p.GetProperty("data processing document").GetProperty("method version").GetString(),
-                    p.GetProperty("custom information aggregate document").GetProperty("custom information document")[0]
-                        .GetProperty("scalar boolean datum").GetBoolean())));
+                    FindCustomInformation(p, "superseded")?.GetProperty("scalar boolean datum").GetBoolean())));
             AsmSchema.AssertValid(json);
         }
 
@@ -1108,8 +1105,8 @@ namespace Empower2Asm.Core.Tests.Mapping
 
         [Theory]
         [InlineData("yes", true)]
-        [InlineData("NO", false)]
-        public void The_superseded_flag_is_read_whatever_its_case(string reported, bool superseded)
+        [InlineData("NO", null)]
+        public void The_superseded_flag_is_read_whatever_its_case_and_written_only_when_true(string reported, bool? superseded)
         {
             var demo = Snapshot.Load(Fixture);
             var result = demo.Results[0] with
@@ -1119,8 +1116,7 @@ namespace Empower2Asm.Core.Tests.Mapping
 
             var processed = ProcessedData(Measurement(Map(demo with { Results = new[] { result } })))[0];
 
-            Assert.Equal(superseded, processed.GetProperty("custom information aggregate document")
-                .GetProperty("custom information document")[0].GetProperty("scalar boolean datum").GetBoolean());
+            Assert.Equal(superseded, FindCustomInformation(processed, "superseded")?.GetProperty("scalar boolean datum").GetBoolean());
         }
 
         private static (string?, string?) Source(JsonElement calculated)
@@ -1159,8 +1155,15 @@ namespace Empower2Asm.Core.Tests.Mapping
                 .GetProperty("measurement document")[0];
 
         private static JsonElement CustomInformation(JsonElement document, string label) =>
-            document.GetProperty("custom information aggregate document").GetProperty("custom information document").EnumerateArray()
-                .Single(c => c.GetProperty("datum label").GetString() == label);
+            FindCustomInformation(document, label) ?? throw new Xunit.Sdk.XunitException($"No custom information {label}.");
+
+        private static JsonElement? FindCustomInformation(JsonElement document, string label) =>
+            document.TryGetProperty("custom information aggregate document", out var aggregate)
+                ? aggregate.GetProperty("custom information document").EnumerateArray()
+                    .Where(c => c.GetProperty("datum label").GetString() == label)
+                    .Select(c => (JsonElement?)c)
+                    .SingleOrDefault()
+                : null;
 
         private static JsonElement PdaMeasurement(JsonElement root) =>
             MeasurementAggregate(root).GetProperty("measurement document").EnumerateArray()
