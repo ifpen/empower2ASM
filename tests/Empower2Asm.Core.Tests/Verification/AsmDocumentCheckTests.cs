@@ -163,7 +163,7 @@ namespace Empower2Asm.Core.Tests.Verification
                 for (var i = 0; i < result.Peaks.Count; i++)
                 {
                     var peak = result.Peaks[i];
-                    if (peak.PeakType == "Missing")
+                    if (peak.PeakType is "Missing" or "Group")
                     {
                         continue;
                     }

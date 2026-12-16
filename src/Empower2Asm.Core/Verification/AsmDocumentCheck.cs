@@ -22,7 +22,6 @@ namespace Empower2Asm.Core.Verification
         /// Within a Processed Data, each peak's area over its relative area, and its height over its relative height,
         /// is the same for every peak: Empower computes the percentages as doubles from the same areas and heights,
         /// which the converter multiplies by one decimal factor per Channel. Recorded snapshots differ by 1e-14 at most.
-        /// A ratio, unlike a sum to 100 %, holds when Empower lists a Group, the sum of other peaks, among the peaks.
         /// </summary>
         private const double RelativeTolerance = 1e-12;
 
