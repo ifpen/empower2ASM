@@ -68,6 +68,10 @@ A Peak's Amount per µL of sample injected, as Empower defines it. Empower repor
 A component the processing method expected but did not find in a Result. Empower lists it among the peaks with only its expected retention time; it is not a Peak and is never written to the ASM Document.
 _Avoid_: Empty peak, not-found peak
 
+**Group**:
+A sum Empower lists among a Result's peaks under a component name: the area and height of the unnamed Peaks within a time window. It is not a Peak and never in the peak list: its Calculated Data cite its Peaks. A Group with no Peak in its window is listed as a Missing Peak.
+_Avoid_: Group peak, Timed Group (Empower's name for it)
+
 ### ASM side
 
 **ASM Document**:
@@ -87,11 +91,11 @@ The Site Extension rule for turning an Injection, as seen through vendor-neutral
 _Avoid_: LIMS lookup, plug-in
 
 **Peak Namer**:
-The Site Extension rule giving each Peak the name written in the ASM Document, from a vendor-neutral description of the Peak, its Injection and the Sample Resolver's answer. The default writes the Vendor Peak Name unchanged.
+The Site Extension rule giving each Peak and each Group the name written in the ASM Document, from a vendor-neutral description of it, its Injection and the Sample Resolver's answer. The default writes the Vendor Peak Name unchanged.
 _Avoid_: Peak name mapping, compound resolver
 
 **Vendor Peak Name**:
-The name the chromatography data system gave a Peak. Written in the peak's custom information whenever the ASM Document's peak name differs from it, so it is never lost.
+The name the chromatography data system gave a Peak or a Group. Written in custom information whenever the name the ASM Document writes differs from it, so it is never lost: the peak's, or for a Group its Processed Data's.
 _Avoid_: Original name, Empower name
 
 **Dilution Factor**:
@@ -110,7 +114,7 @@ The part of a Measurement holding one Result: how it was processed, its peak lis
 _Avoid_: Integration, processing
 
 **Calculated Data**:
-The values calculated for one Result: each Peak's Amount and Concentration, as Empower reports them, and the Dilution Factor. A value whose unit can't be established is left out rather than written with a false one; an Amount without a unit is written in its peak's custom information instead, so it is never lost. The converter never recomputes them.
+The values calculated for one Result: each Peak's Amount and Concentration, each Group's area, height, relative area and relative height, as Empower reports them, and the Dilution Factor. A value whose unit can't be established is left out rather than written with a false one; an Amount without a unit is written in its peak's custom information instead, so it is never lost. The converter never recomputes them.
 _Avoid_: Quantitation, results (in ASM context)
 
 ### Selection
