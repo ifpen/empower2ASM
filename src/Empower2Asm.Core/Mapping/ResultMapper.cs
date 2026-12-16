@@ -37,12 +37,13 @@ namespace Empower2Asm.Core.Mapping
             Injection injection, SampleInformation sample, Channel channel, string identifier, Result result, Action<string>? warn)
         {
             var key = injection.Key;
-            // Numbered by position in Empower's peak list, Missing Peaks included, so a Peak keeps its identifier
-            // whatever the others are.
-            var peaks = result.Peaks
+            // Numbered by position in Empower's peak list, Missing Peaks and Groups included, so a Peak keeps its
+            // identifier whatever the others are.
+            var listed = result.Peaks
                 .Select((peak, i) => (Peak: peak, Number: i + 1, Identifier: $"{identifier}/{(i + 1).ToString(CultureInfo.InvariantCulture)}"))
-                .Where(p => !IsMissing(p.Peak))
                 .ToList();
+            var peaks = listed.Where(p => !IsMissing(p.Peak) && !IsGroup(p.Peak)).ToList();
+            var groups = listed.Where(p => IsGroup(p.Peak)).ToList();
             // An Amount labelled with bytes that weren't text comes from a corrupted processing method: an invalid value
             // (ADR 0003, ADR 0006), fixed in Empower by typing the units again and reprocessing. The Superseded Result that
             // reprocessing leaves keeps its unit, so there the Amount is only one without a unit (AmountWithUnit).
@@ -63,19 +64,21 @@ namespace Empower2Asm.Core.Mapping
                     methodName: Text(result.ProcessingMethodName),
                     methodVersion: result.ProcessingMethodVersion?.ToString(CultureInfo.InvariantCulture)),
                 customInformationAggregateDocument: CustomInformation(result),
-                calculatedDataAggregateDocument: CalculatedData(injection, sample, identifier, result, peaks, warn),
+                calculatedDataAggregateDocument: CalculatedData(injection, sample, channel, identifier, result, peaks, groups, warn),
                 peakList: peaks.Count == 0
                     ? null
                     : new ChromatographyPeakList(peak: peaks.Select(p => MapPeak(key, channel, result, p.Identifier, p.Peak)).ToList()));
         }
 
         // Each Peak's Amount, in the unit the Empower user typed, and Concentration, in that unit per µL when it has one
-        // (see Concentration), then the Dilution Factor: as Empower reports them, never recomputed. A Dilution Factor the
-        // Sample Resolver gives replaces the Result's own, with the Injection as its source. A Concentration left out for
-        // a reason the user should know of gives one warning per reason, naming its peaks.
+        // (see Concentration), and each Group's sums (see GroupData), in Empower's peak-list order, then the Dilution
+        // Factor: as Empower reports them, never recomputed. A Dilution Factor the Sample Resolver gives replaces the
+        // Result's own, with the Injection as its source. A Concentration left out for a reason the user should know of
+        // gives one warning per reason, naming its peaks.
         private static CalculatedDataAggregateDocument? CalculatedData(
-            Injection injection, SampleInformation sample, string identifier, Result result,
-            IReadOnlyList<(Peak Peak, int Number, string Identifier)> peaks, Action<string>? warn)
+            Injection injection, SampleInformation sample, Channel channel, string identifier, Result result,
+            IReadOnlyList<(Peak Peak, int Number, string Identifier)> peaks,
+            IReadOnlyList<(Peak Peak, int Number, string Identifier)> groups, Action<string>? warn)
         {
             var key = injection.Key;
             var dilution = sample.DilutionFactor is double resolved
@@ -90,16 +93,46 @@ namespace Empower2Asm.Core.Mapping
                     $"peaks=\"{Quoted(named)}\"");
             }
 
+            // Only worked out when needed, as for a Peak (MapPeak).
+            var signal = new Lazy<(string Unit, decimal Factor)>(() => Signal(key, channel));
             var documents = concentrations
-                .SelectMany(p => new[]
+                .Select(p => (p.Number, Documents: new[]
                 {
                     Calculated("amount", AmountWithUnit(p.Peak), p.Identifier, p.Identifier, "peak"),
                     Calculated("concentration", p.Concentration.Value, p.Identifier, p.Identifier, "peak"),
-                })
+                }))
+                .Concat(groups.Select(g => (g.Number, Documents: GroupData(key, signal, g, peaks))))
+                .OrderBy(p => p.Number)
+                .SelectMany(p => p.Documents)
                 .Append(dilution)
                 .OfType<CalculatedDataDocument>()
                 .ToList();
             return documents.Count == 0 ? null : new CalculatedDataAggregateDocument(documents);
+        }
+
+        // A Group's area, height, relative area and relative height, as Empower reports them, each citing the Group's Peaks
+        // with the matching peak feature; the Group's name is their calculation description (ADR 0011). Its Peaks, in
+        // Empower's order, are the Unknown peaks whose retention time is within its window: a survey of a real database
+        // found them to be its members every time.
+        private static CalculatedDataDocument?[] GroupData(
+            InjectionKey key, Lazy<(string Unit, decimal Factor)> signal, (Peak Peak, int Number, string Identifier) group,
+            IReadOnlyList<(Peak Peak, int Number, string Identifier)> peaks)
+        {
+            var start = ToSeconds(group.Peak.StartTime!, key);
+            var end = ToSeconds(group.Peak.EndTime!, key);
+            var members = peaks
+                .Where(p => IsUnknown(p.Peak) && p.Peak.RetentionTime is Quantity time && ToSeconds(time, key) >= start && ToSeconds(time, key) <= end)
+                .Select(p => p.Identifier)
+                .ToList();
+            CalculatedDataDocument? Of(string name, QuantityValue? value, string feature) =>
+                value == null ? null : Calculated(name, value, group.Identifier, Text(group.Peak.Name), members.Select(m => (m, feature)));
+            return new[]
+            {
+                Of("group area", group.Peak.Area is Quantity area ? Area(area, key, signal.Value) : null, "peak area"),
+                Of("group height", group.Peak.Height is Quantity height ? Height(height, key, signal.Value) : null, "peak height"),
+                Of("relative group area", group.Peak.PercentArea is double percentArea ? new QuantityValue(percentArea, unit: "%") : null, "relative peak area"),
+                Of("relative group height", group.Peak.PercentHeight is double percentHeight ? new QuantityValue(percentHeight, unit: "%") : null, "relative peak height"),
+            };
         }
 
         // An Amount whose processing method has no unit typed for it is a real number from the calibration, only
@@ -149,18 +182,29 @@ namespace Empower2Asm.Core.Mapping
         private static CalculatedDataDocument? Calculated(string name, Quantity? value, string of, string source, string feature) =>
             value == null
                 ? null
-                : new CalculatedDataDocument(
-                    calculatedDataName: name,
-                    calculatedResult: new QuantityValue(value.Value, unit: AsmUnits.AsReported(value.Unit)),
-                    calculatedDataIdentifier: $"{of}/{name}",
-                    dataSourceAggregateDocument: new DataSourceAggregateDocument(new List<DataSourceDocument>
-                    {
-                        new DataSourceDocument(dataSourceIdentifier: source, dataSourceFeature: feature),
-                    }));
+                : Calculated(name, new QuantityValue(value.Value, unit: AsmUnits.AsReported(value.Unit)), of, null, new[] { (source, feature) });
+
+        private static CalculatedDataDocument Calculated(
+            string name, QuantityValue value, string of, string? description, IEnumerable<(string Identifier, string Feature)> sources) =>
+            new CalculatedDataDocument(
+                calculatedDataName: name,
+                calculatedResult: value,
+                calculatedDataIdentifier: $"{of}/{name}",
+                calculationDescription: description,
+                dataSourceAggregateDocument: new DataSourceAggregateDocument(sources
+                    .Select(s => new DataSourceDocument(dataSourceIdentifier: s.Identifier, dataSourceFeature: s.Feature))
+                    .ToList()));
 
         // A Missing Peak is a component the processing method expected but did not find: it holds no measurement.
         private static bool IsMissing(Peak peak) =>
             string.Equals(peak.PeakType?.Trim(), "Missing", StringComparison.OrdinalIgnoreCase);
+
+        // A Group is a sum Empower lists among the peaks: never a Peak (ADR 0011).
+        private static bool IsGroup(Peak peak) =>
+            string.Equals(peak.PeakType?.Trim(), "Group", StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsUnknown(Peak peak) =>
+            string.Equals(peak.PeakType?.Trim(), "Unknown", StringComparison.OrdinalIgnoreCase);
 
         private static ChromatographyPeak MapPeak(InjectionKey key, Channel channel, Result result, string identifier, Peak peak)
         {
@@ -175,16 +219,18 @@ namespace Empower2Asm.Core.Mapping
                 peakStart: peak.StartTime is Quantity start ? new QuantityValue(ToSeconds(start, key), unit: "s") : null,
                 peakEnd: peak.EndTime is Quantity end ? new QuantityValue(ToSeconds(end, key), unit: "s") : null,
                 peakWidth: peak.Width is Quantity width ? Seconds(width, key) : null,
-                peakArea: peak.Area is Quantity area
-                    ? new QuantityValue(Number(Decimal(area.Value) * AsmUnits.MicrovoltSecondsPer(area.Unit, key) * signal.Value.Factor), unit: signal.Value.Unit + ".s")
-                    : null,
-                peakHeight: peak.Height is Quantity height
-                    ? new QuantityValue(Number(Decimal(height.Value) * AsmUnits.MicrovoltsPer(height.Unit, key) * signal.Value.Factor), unit: signal.Value.Unit)
-                    : null,
+                peakArea: peak.Area is Quantity area ? Area(area, key, signal.Value) : null,
+                peakHeight: peak.Height is Quantity height ? Height(height, key, signal.Value) : null,
                 relativePeakArea: Percent(peak.PercentArea),
                 relativePeakHeight: Percent(peak.PercentHeight),
                 customInformationAggregateDocument: PeakCustomInformation(peak));
         }
+
+        private static QuantityValue Area(Quantity area, InjectionKey key, (string Unit, decimal Factor) signal) =>
+            new QuantityValue(Number(Decimal(area.Value) * AsmUnits.MicrovoltSecondsPer(area.Unit, key) * signal.Factor), unit: signal.Unit + ".s");
+
+        private static QuantityValue Height(Quantity height, InjectionKey key, (string Unit, decimal Factor) signal) =>
+            new QuantityValue(Number(Decimal(height.Value) * AsmUnits.MicrovoltsPer(height.Unit, key) * signal.Factor), unit: signal.Unit);
 
         // Empower reports peak areas and heights in µV, whatever the detector; ScaletoµV is the Channel's unit per µV
         // (1e-6 AU per µV for absorbance). The factor goes from µV to the ASM unit of the Channel's chromatogram.

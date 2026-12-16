@@ -711,9 +711,76 @@ namespace Empower2Asm.Core.Tests.Mapping
 
             var peaks = ProcessedData(Measurement(JsonDocument.Parse(json).RootElement))[0]
                 .GetProperty("peak list").GetProperty("peak").EnumerateArray().ToList();
-            Assert.Equal(pda.Peaks.Count(p => p.PeakType != "Missing"), peaks.Count);
+            Assert.Equal(pda.Peaks.Count(p => p.PeakType is not ("Missing" or "Group")), peaks.Count);
             Assert.DoesNotContain(peaks, p => p.TryGetProperty("written name", out var name) && name.GetString() == "Component 1");
             AsmSchema.AssertValid(json);
+        }
+
+        [Fact]
+        public void A_Group_is_not_in_the_peak_list()
+        {
+            // Result 2679 lists three Groups among its peaks, at positions 24 to 26.
+            var json = AsmJson.Serialize(InjectionMapper.Map(Recorded(2443)));
+
+            var peaks = ProcessedData(PdaMeasurement(JsonDocument.Parse(json).RootElement))[1]
+                .GetProperty("peak list").GetProperty("peak").EnumerateArray().ToList();
+            Assert.DoesNotContain(peaks, p => p.TryGetProperty("written name", out var name)
+                && new[] { "Component 20", "Component 21", "Component 22" }.Contains(name.GetString()));
+            Assert.Equal(100, peaks.Sum(p => p.GetProperty("relative peak area").GetProperty("value").GetDouble()), 9);
+            AsmSchema.AssertValid(json);
+        }
+
+        [Fact]
+        public void A_Group_is_Calculated_Data_as_Empower_reports_them_citing_its_Peaks()
+        {
+            // Component 22 sums the two Unknown peaks at 15.29 and 15.37 min (positions 19 and 20) within its 14.4-15.9
+            // min window: 6520.77 µV*sec, 0.3608 % of the area. The PDA Channel's ScaletoµV is 1e-6 AU.
+            var json = AsmJson.Serialize(InjectionMapper.Map(Recorded(2443)));
+
+            const string Result = "EMPOWER/Fixtures/2443/2446/2679";
+            var calculated = ProcessedData(PdaMeasurement(JsonDocument.Parse(json).RootElement))[1]
+                .GetProperty("calculated data aggregate document").GetProperty("calculated data document").EnumerateArray()
+                .Where(c => c.GetProperty("calculated data identifier").GetString()!.StartsWith($"{Result}/26/", StringComparison.Ordinal))
+                .ToList();
+            Assert.Equal(
+                new[] { "group area", "group height", "relative group area", "relative group height" },
+                calculated.Select(c => c.GetProperty("calculated data name").GetString()));
+            Assert.All(calculated, c =>
+            {
+                Assert.Equal($"{Result}/26/{c.GetProperty("calculated data name").GetString()}", c.GetProperty("calculated data identifier").GetString());
+                Assert.Equal("Component 22", c.GetProperty("calculation description").GetString());
+            });
+            Assert.Equal((6.520767279, "mAU.s"), Rounded(calculated[0].GetProperty("calculated result")));
+            Assert.Equal("mAU", calculated[1].GetProperty("calculated result").GetProperty("unit").GetString());
+            Assert.Equal((0.360755169, "%"), Rounded(calculated[2].GetProperty("calculated result")));
+            Assert.Equal("%", calculated[3].GetProperty("calculated result").GetProperty("unit").GetString());
+            Assert.Equal(
+                new[] { "peak area", "peak height", "relative peak area", "relative peak height" }
+                    .Select(feature => new (string?, string?)[] { ($"{Result}/19", feature), ($"{Result}/20", feature) }),
+                calculated.Select(Sources));
+            AsmSchema.AssertValid(json);
+        }
+
+        [Fact]
+        public void Each_Group_cites_the_Unknown_peaks_within_its_window()
+        {
+            // Component 20's window, 6.6-10.2 min, holds six named Peaks and one Unknown peak (position 11);
+            // Component 21's, 15.9-17 min, one Unknown peak (position 21).
+            var json = AsmJson.Serialize(InjectionMapper.Map(Recorded(2443)));
+
+            const string Result = "EMPOWER/Fixtures/2443/2446/2679";
+            var cited = ProcessedData(PdaMeasurement(JsonDocument.Parse(json).RootElement))[1]
+                .GetProperty("calculated data aggregate document").GetProperty("calculated data document").EnumerateArray()
+                .Where(c => c.GetProperty("calculated data name").GetString() == "group area")
+                .Select(c => $"{c.GetProperty("calculation description").GetString()}: {string.Join(", ", Sources(c).Select(s => s.Item1))}");
+            Assert.Equal(
+                new[]
+                {
+                    $"Component 20: {Result}/11",
+                    $"Component 21: {Result}/21",
+                    $"Component 22: {Result}/19, {Result}/20",
+                },
+                cited);
         }
 
         [Fact]
@@ -1061,6 +1128,11 @@ namespace Empower2Asm.Core.Tests.Mapping
             var source = Assert.Single(calculated.GetProperty("data source aggregate document").GetProperty("data source document").EnumerateArray());
             return (source.GetProperty("data source identifier").GetString(), source.GetProperty("data source feature").GetString());
         }
+
+        private static (string?, string?)[] Sources(JsonElement calculated) =>
+            calculated.GetProperty("data source aggregate document").GetProperty("data source document").EnumerateArray()
+                .Select(s => (s.GetProperty("data source identifier").GetString(), s.GetProperty("data source feature").GetString()))
+                .ToArray();
 
         private static (double, string?) Rounded(JsonElement quantity) =>
             (Math.Round(quantity.GetProperty("value").GetDouble(), 9), quantity.GetProperty("unit").GetString());
