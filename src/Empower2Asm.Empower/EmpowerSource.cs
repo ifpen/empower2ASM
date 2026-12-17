@@ -68,7 +68,7 @@ namespace Empower2Asm.Empower
                 .ToList());
 
         /// <inheritdoc />
-        public Injection LoadInjection(InjectionKey key)
+        public Injection LoadInjection(InjectionKey key, Func<Injection, bool> withData)
         {
             // Oracle service names ignore case, and a key spells it in upper case.
             if (!string.Equals(key.Database, Database, StringComparison.OrdinalIgnoreCase))
@@ -76,7 +76,11 @@ namespace Empower2Asm.Empower
                 throw new ArgumentException($"Injection {key} is not in database {Database}.", nameof(key));
             }
 
-            return _connection.InProject(key.Project, () => ReadInjection(key));
+            return _connection.InProject(key.Project, () =>
+            {
+                var (injection, is3D) = ReadInjection(key);
+                return withData(injection) ? WithData(injection, is3D) : injection;
+            });
         }
 
         private static IEnumerable<int> FindIds(string project, InjectionQuery query)
@@ -198,7 +202,8 @@ namespace Empower2Asm.Empower
             return viewer.Fetch().Cast<MillenniumToolkit.Injection>().ToList();
         }
 
-        private Injection ReadInjection(InjectionKey key)
+        // The Injection without its Channels' acquired data, and which of its Channels are 3D.
+        private (Injection Injection, IReadOnlyCollection<int> Is3D) ReadInjection(InjectionKey key)
         {
             var injectionFields = Viewers.Names(Viewers.AllFields(mtkFieldType.mtkInjection));
             var channelFields = Viewers.Names(Viewers.AllFields(mtkFieldType.mtkChannel));
@@ -220,6 +225,7 @@ namespace Empower2Asm.Empower
             var raw = FetchOne(false);
             var formatted = FetchOne(true);
             var row = new ToolkitRow(raw.Get, formatted.Get, injectionFields);
+            var is3D = new HashSet<int>();
 
             var injection = new Injection
             {
@@ -235,11 +241,20 @@ namespace Empower2Asm.Empower
                 AcquiredBy = row.String("AcquiredBy"),
                 InstrumentMethodName = row.String("InstrumentMethodName"),
                 Column = ReadColumn(row),
-                Channels = ReadChannels(key, channelFields.Except(injectionFields, StringComparer.OrdinalIgnoreCase).ToList()),
+                Channels = ReadChannels(key, channelFields.Except(injectionFields, StringComparer.OrdinalIgnoreCase).ToList(), is3D),
                 Results = ReadResults(key, resultFields.Except(channelFields, StringComparer.OrdinalIgnoreCase).ToList(), peakFields),
             };
-            return injection with { OtherFields = row.OtherFields() };
+            return (injection with { OtherFields = row.OtherFields() }, is3D);
         }
+
+        /// <summary>The Injection with each Channel's acquired data: its chromatogram, or its spectra if it is 3D.</summary>
+        private Injection WithData(Injection injection, IReadOnlyCollection<int> is3D) => injection with
+        {
+            Channels = injection.Channels.Select(c => is3D.Contains(c.ChannelId)
+                    ? c with { Spectra = ReadSpectra(c.ChannelId, c.DetectorUnits ?? "") }
+                    : c with { Trace = ReadTrace(c.ChannelId, c.DetectorUnits ?? "") })
+                .ToList(),
+        };
 
         private static Column? ReadColumn(ToolkitRow row)
         {
@@ -248,7 +263,7 @@ namespace Empower2Asm.Empower
             return name == null && serial == null ? null : new Column { Name = name, SerialNumber = serial };
         }
 
-        private List<Channel> ReadChannels(InjectionKey key, IReadOnlyList<string> ownFields)
+        private static List<Channel> ReadChannels(InjectionKey key, IReadOnlyList<string> ownFields, ISet<int> is3D)
         {
             List<IChannel> Fetch(bool format)
             {
@@ -261,25 +276,26 @@ namespace Empower2Asm.Empower
             var formatted = Fetch(true).ToDictionary(c => c.ID);
             return Fetch(false)
                 .OrderBy(c => c.ID)
-                .Select(raw => ReadChannel(new ToolkitRow(raw.Get, Match(formatted, raw.ID, key, "Channel").Get, ownFields)))
+                .Select(raw => ReadChannel(new ToolkitRow(raw.Get, Match(formatted, raw.ID, key, "Channel").Get, ownFields), is3D))
                 .ToList();
         }
 
-        private Channel ReadChannel(ToolkitRow row)
+        private static Channel ReadChannel(ToolkitRow row, ISet<int> is3D)
         {
             var channelId = row.Int("ChannelId") ?? throw new EmpowerException("A Channel has no ChannelId.");
-            var detectorUnits = row.String("DetUnits");
-            var is3D = row.Int("ChannelType") == Pda3DChannelType;
+            if (row.Int("ChannelType") == Pda3DChannelType)
+            {
+                is3D.Add(channelId);
+            }
+
             var channel = new Channel
             {
                 ChannelId = channelId,
                 Description = row.String("ChannelDescription"),
                 ChannelType = row.Text("ChannelType"),
                 SamplingRate = row.Quantity("SamplingRate", "points/sec"),
-                DetectorUnits = detectorUnits,
+                DetectorUnits = row.String("DetUnits"),
                 ScaleToMicrovolts = row.Double("ScaletouV"),
-                Trace = is3D ? null : ReadTrace(channelId, detectorUnits ?? ""),
-                Spectra = is3D ? ReadSpectra(channelId, detectorUnits ?? "") : null,
             };
             return channel with { OtherFields = row.OtherFields() };
         }

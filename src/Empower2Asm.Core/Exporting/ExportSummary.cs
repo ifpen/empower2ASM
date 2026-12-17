@@ -7,9 +7,10 @@ namespace Empower2Asm.Core.Exporting
     public sealed class ExportSummary
     {
         internal ExportSummary(
-            int converted, IReadOnlyList<InjectionKey> injectionsWithWarnings, IReadOnlyList<InjectionKey> failedInjections, IReadOnlyList<string> failedProjects)
+            int converted, int unchanged, IReadOnlyList<InjectionKey> injectionsWithWarnings, IReadOnlyList<InjectionKey> failedInjections, IReadOnlyList<string> failedProjects)
         {
             Converted = converted;
+            Unchanged = unchanged;
             InjectionsWithWarnings = injectionsWithWarnings;
             FailedInjections = failedInjections;
             FailedProjects = failedProjects;
@@ -17,6 +18,12 @@ namespace Empower2Asm.Core.Exporting
 
         /// <summary>The number of ASM Documents written.</summary>
         public int Converted { get; }
+
+        /// <summary>
+        /// The number of selected Injections unchanged since their ASM Document was written, which were neither read again
+        /// nor written (ADR 0013).
+        /// </summary>
+        public int Unchanged { get; }
 
         /// <summary>The Injections written whose mapping gave a warning, which the run log holds.</summary>
         public IReadOnlyList<InjectionKey> InjectionsWithWarnings { get; }
@@ -35,7 +42,7 @@ namespace Empower2Asm.Core.Exporting
 
         /// <inheritdoc />
         public override string ToString() =>
-            $"{Converted} converted ({InjectionsWithWarnings.Count} with warnings), {FailedInjections.Count} Injection(s) failed, " +
+            $"{Converted} converted ({InjectionsWithWarnings.Count} with warnings), {Unchanged} unchanged, {FailedInjections.Count} Injection(s) failed, " +
             $"{FailedProjects.Count} Project(s) failed.";
     }
 }

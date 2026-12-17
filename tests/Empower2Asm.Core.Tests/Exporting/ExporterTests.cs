@@ -92,7 +92,7 @@ namespace Empower2Asm.Core.Tests.Exporting
 
             Assert.Equal(new[] { "Alpha", "Beta" }, summary.FailedProjects);
             Assert.Contains(_log, line => line.Contains("Project 'Beta' FAILED") && line.Contains("Listing the Projects failed."));
-            Assert.Equal("0 converted (0 with warnings), 0 Injection(s) failed, 2 Project(s) failed.", _log[_log.Count - 1]);
+            Assert.Equal("0 converted (0 with warnings), 0 unchanged, 0 Injection(s) failed, 2 Project(s) failed.", _log[_log.Count - 1]);
         }
 
         [Fact]
@@ -187,7 +187,7 @@ namespace Empower2Asm.Core.Tests.Exporting
             Assert.Contains("DB/Alpha/2 warning: concentration-left-out result=3001 reason=no-amount peaks=\"1 Caffeine\"", _log);
             Assert.Equal(new[] { new InjectionKey("DB", "Alpha", 2) }, summary.InjectionsWithWarnings);
             Assert.Equal(0, summary.ExitCode);
-            Assert.Equal("2 converted (1 with warnings), 0 Injection(s) failed, 0 Project(s) failed.", _log[_log.Count - 1]);
+            Assert.Equal("2 converted (1 with warnings), 0 unchanged, 0 Injection(s) failed, 0 Project(s) failed.", _log[_log.Count - 1]);
         }
 
         [Fact]
@@ -226,10 +226,152 @@ namespace Empower2Asm.Core.Tests.Exporting
             var rerun = new FakeSource();
             rerun.Add("Alpha", 1, At(1), sampleName: "Second");
 
-            new Exporter(rerun, _output, _log.Add).Run(new[] { "Alpha" }, Day);
+            var summary = new Exporter(rerun, _output, _log.Add).Run(new[] { "Alpha" }, Day);
 
-            Assert.Equal(new[] { @"Alpha\1.json" }, Directory.EnumerateFiles(_output, "*", SearchOption.AllDirectories).Select(f => f.Substring(_output.Length + 1)));
+            Assert.Equal(new[] { @"Alpha\1.json" }, WrittenFiles());
             Assert.Contains("\"Second\"", File.ReadAllText(Path.Combine(_output, "Alpha", "1.json")));
+            Assert.Equal(1, summary.Converted);
+        }
+
+        [Fact]
+        public void An_Injection_unchanged_since_its_document_was_written_is_neither_read_again_nor_written()
+        {
+            _source.Add("Alpha", 1, At(1));
+            Export(new[] { "Alpha" }, Day);
+            var document = Path.Combine(_output, "Alpha", "1.json");
+            var written = File.GetLastWriteTimeUtc(document);
+            _log.Clear();
+
+            var summary = Export(new[] { "Alpha" }, Day);
+
+            Assert.Equal(1, _source.DataReads);
+            Assert.Equal(written, File.GetLastWriteTimeUtc(document));
+            Assert.Equal((0, 1), (summary.Converted, summary.Unchanged));
+            Assert.Contains(_log, line => line.StartsWith($"DB/Alpha/1 unchanged: {document} ("));
+            Assert.Equal("0 converted (0 with warnings), 1 unchanged, 0 Injection(s) failed, 0 Project(s) failed.", _log[_log.Count - 1]);
+            Assert.Equal(0, summary.ExitCode);
+        }
+
+        [Fact]
+        public void An_unchanged_Injection_whose_document_is_gone_is_written_again()
+        {
+            _source.Add("Alpha", 1, At(1));
+            Export(new[] { "Alpha" }, Day);
+            File.Delete(Path.Combine(_output, "Alpha", "1.json"));
+
+            var summary = Export(new[] { "Alpha" }, Day);
+
+            Assert.Equal(new[] { @"Alpha\1.json" }, WrittenFiles());
+            Assert.Equal((1, 0), (summary.Converted, summary.Unchanged));
+        }
+
+        [Fact]
+        public void An_Injection_whose_Results_changed_is_read_and_written_again()
+        {
+            _source.Add("Alpha", 1, At(1));
+            Export(new[] { "Alpha" }, Day);
+            var reprocessed = new FakeSource();
+            reprocessed.Add("Alpha", 1, At(1), change: injection => injection with
+            {
+                Results = injection.Results.Select(r => r with { ProcessedBy = "Someone else" }).ToList(),
+            });
+
+            var summary = new Exporter(reprocessed, _output, _log.Add).Run(new[] { "Alpha" }, Day);
+
+            Assert.Equal(1, reprocessed.DataReads);
+            Assert.Equal((1, 0), (summary.Converted, summary.Unchanged));
+        }
+
+        [Fact]
+        public void A_document_another_run_replaced_is_written_again_though_its_Injection_is_unchanged()
+        {
+            _source.Add("Alpha", 1, At(1));
+            Export(new[] { "Alpha" }, Day);
+            var document = Path.Combine(_output, "Alpha", "1.json");
+            File.WriteAllText(document, File.ReadAllText(document).Replace(Demo.SampleName, "Written by an overlapping run"));
+
+            var summary = Export(new[] { "Alpha" }, Day);
+
+            Assert.Equal((1, 0), (summary.Converted, summary.Unchanged));
+            Assert.DoesNotContain("Written by an overlapping run", File.ReadAllText(document));
+        }
+
+        [Fact]
+        public void With_several_sessions_a_log_that_fails_during_a_selection_ends_the_run_with_its_error()
+        {
+            var sessions = new[]
+            {
+                new RecordingSession(("Alpha", new[] { 1 }), ("Beta", new[] { 2 })),
+                new RecordingSession(("Alpha", new[] { 1 }), ("Beta", new[] { 2 })),
+            };
+            var exporter = new Exporter(sessions, line =>
+            {
+                if (line.StartsWith("Project 'Alpha'"))
+                {
+                    throw new IOException("The disk is full.");
+                }
+            });
+
+            var run = System.Threading.Tasks.Task.Run(() => exporter.Run(null, Day));
+
+            Assert.True(((IAsyncResult)run).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(30)), "the run hung");
+            Assert.Equal("The disk is full.", Assert.IsType<IOException>(run.Exception!.InnerException).Message);
+        }
+
+        [Fact]
+        public void With_several_sessions_each_selected_Injection_is_exported_once_after_its_Project_is_selected()
+        {
+            foreach (var project in new[] { "Alpha", "Beta", "Gamma", "Delta" })
+            {
+                for (var id = 1; id <= 5; id++)
+                {
+                    _source.Add(project, id, At(id));
+                }
+            }
+
+            var sessions = Enumerable.Range(0, 3).Select(_ => (IExportSession)new SourceSession(_source, _output)).ToList();
+            var summary = new Exporter(sessions, _log.Add).Run(null, Day);
+
+            Assert.Equal(20, summary.Converted);
+            Assert.Equal(20, WrittenFiles().Length);
+            foreach (var project in new[] { "Alpha", "Beta", "Gamma", "Delta" })
+            {
+                var selected = _log.FindIndex(line => line.StartsWith($"Project '{project}': 5 Injection(s) selected."));
+                for (var id = 1; id <= 5; id++)
+                {
+                    var exported = Assert.Single(_log.Select((line, at) => (line, at)), l => l.line.StartsWith($"DB/{project}/{id} OK: "));
+                    Assert.True(exported.at > selected);
+                }
+            }
+        }
+
+        [Fact]
+        public void One_session_selects_each_Project_then_exports_its_Injections_in_turn()
+        {
+            var session = new RecordingSession(("Alpha", new[] { 1, 2 }), ("Beta", new[] { 3 }));
+
+            new Exporter(new[] { session }, _log.Add).Run(null, Day);
+
+            Assert.Equal(new[] { "list", "find Alpha", "export Alpha/1", "export Alpha/2", "find Beta", "export Beta/3" }, session.Calls);
+        }
+
+        [Fact]
+        public void A_session_stays_in_its_Project_while_it_has_Injections_to_export()
+        {
+            var first = new RecordingSession(("Alpha", new[] { 1, 2, 3, 4 }), ("Beta", new[] { 5, 6, 7, 8 }));
+            var second = new RecordingSession(("Alpha", new[] { 1, 2, 3, 4 }), ("Beta", new[] { 5, 6, 7, 8 }));
+
+            new Exporter(new[] { first, second }, _log.Add).Run(new[] { "Alpha", "Beta" }, Day);
+
+            // Each session works in one Project, then may help with the other's: never back and forth.
+            foreach (var calls in new[] { first.Calls, second.Calls })
+            {
+                var projects = calls.Where(c => c != "list").Select(c => c.Split(' ', '/')[1]).ToList();
+                var switches = projects.Zip(projects.Skip(1), (a, b) => a != b).Count(changed => changed);
+                Assert.True(switches <= 1, string.Join(", ", calls));
+            }
+
+            Assert.Equal(8, first.Calls.Concat(second.Calls).Count(c => c.StartsWith("export")));
         }
 
         [Fact]
@@ -241,7 +383,7 @@ namespace Empower2Asm.Core.Tests.Exporting
 
             Assert.Equal(0, summary.Converted);
             Assert.Equal(0, summary.ExitCode);
-            Assert.Equal("0 converted (0 with warnings), 0 Injection(s) failed, 0 Project(s) failed.", _log[_log.Count - 1]);
+            Assert.Equal("0 converted (0 with warnings), 0 unchanged, 0 Injection(s) failed, 0 Project(s) failed.", _log[_log.Count - 1]);
         }
 
         [Fact]
@@ -310,6 +452,44 @@ namespace Empower2Asm.Core.Tests.Exporting
         private static DateTimeOffset At(int hour) =>
             new DateTimeOffset(2026, 11, 17, 0, 0, 0, TimeSpan.FromHours(1)).AddHours(hour);
 
+        /// <summary>A session that records each call and writes nothing.</summary>
+        private sealed class RecordingSession : IExportSession
+        {
+            private readonly (string Project, int[] Ids)[] _projects;
+
+            public RecordingSession(params (string Project, int[] Ids)[] projects)
+            {
+                _projects = projects;
+            }
+
+            public List<string> Calls { get; } = new List<string>();
+
+            public IReadOnlyList<string> ListProjects()
+            {
+                Calls.Add("list");
+                return _projects.Select(p => p.Project).ToList();
+            }
+
+            public IReadOnlyList<InjectionKey> FindInjections(string project, InjectionQuery query)
+            {
+                Calls.Add($"find {project}");
+                // Takes long enough for the other session to look for work meanwhile.
+                System.Threading.Thread.Sleep(20);
+                return _projects.Single(p => p.Project == project).Ids.Select(id => new InjectionKey("DB", project, id)).ToList();
+            }
+
+            public ExportedDocument Export(InjectionKey key, Action<string> warn)
+            {
+                Calls.Add($"export {key.Project}/{key.InjectionId}");
+                System.Threading.Thread.Sleep(5);
+                return new ExportedDocument($"{key.Project}/{key.InjectionId}.json", Unchanged: false);
+            }
+
+            public void Dispose()
+            {
+            }
+        }
+
         /// <summary>An Empower database with a few copies of the Demo Injection, and failures on demand.</summary>
         private sealed class FakeSource : IEmpowerSource
         {
@@ -350,10 +530,27 @@ namespace Empower2Asm.Core.Tests.Exporting
                 return _injections.Where(i => i.Key.Project == project && window.Contains(i.Acquired)).Select(i => i.Key).ToList();
             }
 
-            public Injection LoadInjection(InjectionKey key) =>
-                FailingInjections.Contains(key)
-                    ? throw new InvalidOperationException($"Reading {key} failed.{FailureDetail}")
-                    : _injections.Single(i => i.Key == key);
+            public Injection LoadInjection(InjectionKey key, Func<Injection, bool> withData)
+            {
+                if (FailingInjections.Contains(key))
+                {
+                    throw new InvalidOperationException($"Reading {key} failed.{FailureDetail}");
+                }
+
+                var injection = _injections.Single(i => i.Key == key);
+                if (!withData(EmpowerSources.WithoutData(injection)))
+                {
+                    return EmpowerSources.WithoutData(injection);
+                }
+
+                System.Threading.Interlocked.Increment(ref _dataReads);
+                return injection;
+            }
+
+            private int _dataReads;
+
+            /// <summary>How many times an Injection's acquired data was read.</summary>
+            public int DataReads => _dataReads;
         }
     }
 }

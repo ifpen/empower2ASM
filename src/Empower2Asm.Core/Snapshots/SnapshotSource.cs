@@ -40,10 +40,13 @@ namespace Empower2Asm.Core.Snapshots
                 .ToList();
 
         /// <inheritdoc />
-        public Injection LoadInjection(InjectionKey key) =>
-            _injections.TryGetValue(key, out var injection)
-                ? injection
+        public Injection LoadInjection(InjectionKey key, Func<Injection, bool> withData)
+        {
+            var injection = _injections.TryGetValue(key, out var found)
+                ? found
                 : throw new KeyNotFoundException($"No snapshot for Injection {key}.");
+            return withData(EmpowerSources.WithoutData(injection)) ? injection : EmpowerSources.WithoutData(injection);
+        }
 
         private static bool Matches(Injection injection, InjectionQuery query) => query switch
         {
