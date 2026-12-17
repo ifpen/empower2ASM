@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Empower2Asm.Core.Exporting;
+using Empower2Asm.Core.Source;
 using Empower2Asm.Empower;
 
 namespace Empower2Asm.Cli
@@ -12,7 +13,7 @@ namespace Empower2Asm.Cli
         private const string Usage = @"Usage: empower2asm <command> [options]
 
 Commands:
-  export <projects> <selection> --output <folder> --database <name> [--credential <target>] [--log <file>]
+  export <projects> <selection> --output <folder> --database <name> [--credential <target>] [--log <file>] [--sessions <n>]
                                              Write one ASM Document per selected Injection, to <folder>/<Project>/<InjectionId>.json.
       <projects> is one of: --project <name> (repeatable) | --all-projects
       <selection> is one of: --from <boundary> --to <boundary> (end excluded)
@@ -24,6 +25,7 @@ Commands:
                    Create it as the Windows user the export runs as: cmdkey /generic:empower2asm /user:<user> /pass
       --log        Log file to append to (default: a new file per run in <folder>/logs).
                    Every error of a document not valid against the schema goes beside it, in <log name>.schema-errors.txt.
+      --sessions   Empower sessions working at once (default: 1), each in its own process with its own Empower login.
       Exit code: 0 everything converted (or nothing selected), 1 an Injection or Project failed, 2 wrong command line.
   projects                                  List the Projects visible to the Empower user.
   fields --project <name>                    List every Empower field name, per field type.
@@ -63,6 +65,11 @@ Every other command logs in to Empower as export does, and takes:
                 if (args[0] == "verify")
                 {
                     return Verify(options.Required("in"));
+                }
+
+                if (args[0] == "session")
+                {
+                    return Session(options);
                 }
 
                 var login = ReadLogin(options, Console.Error.WriteLine);
@@ -124,7 +131,8 @@ Every other command logs in to Empower as export does, and takes:
 
         private static string[] AllowedOptions(string command) => command switch
         {
-            "export" => new[] { "project", "all-projects", "injections", "sample-set", "result-set", "from", "to", "output", "log", "database", "credential" },
+            "export" => new[] { "project", "all-projects", "injections", "sample-set", "result-set", "from", "to", "output", "log", "database", "credential", "sessions" },
+            "session" => LoginOptions.Concat(new[] { "output" }).ToArray(),
             "verify" => new[] { "in" },
             "projects" => LoginOptions,
             "fields" => LoginOptions.Concat(new[] { "project" }).ToArray(),
@@ -237,11 +245,17 @@ Every other command logs in to Empower as export does, and takes:
             var database = options.Optional("database")?.Trim() is { Length: > 0 } given
                 ? given
                 : throw new UsageException("export needs --database: the injection identifier names the Empower Database by it, and the local service can't be told apart from another server's.");
+            var sessions = options.OptionalInt("sessions") ?? 1;
+            if (sessions < 1)
+            {
+                throw new UsageException("--sessions must be 1 or more.");
+            }
+
             var started = DateTime.Now;
             using var log = RunLog.Open(output, options.Optional("log"), started);
             log.Write($"Export Run started: {(named.Count == 0 ? "all Projects" : string.Join(", ", named.Select(p => $"'{p}'")))}, " +
                 $"{Describe(query)}, database {database.ToUpperInvariant()}, output {System.IO.Path.GetFullPath(output)}, " +
-                $"empower2asm {typeof(Program).Assembly.GetName().Version}.");
+                $"{sessions} session(s), empower2asm {typeof(Program).Assembly.GetName().Version}.");
             try
             {
                 var login = ReadLogin(options, log.Write);
@@ -250,9 +264,9 @@ Every other command logs in to Empower as export does, and takes:
                     return 1;
                 }
 
-                using var connection = new EmpowerConnection(login);
-                var summary = new Exporter(new EmpowerSource(connection), output, log.Write, schemaErrors: log.SchemaErrorsPath)
-                    .Run(named.Count == 0 ? null : named, query);
+                var summary = sessions == 1
+                    ? ExportInProcess(login, output, log, named, query)
+                    : ExportInWorkers(sessions, options, database, output, log, named, query);
                 log.Write($"Export Run finished in {(DateTime.Now - started).TotalMinutes.ToString("0.0", CultureInfo.InvariantCulture)} min, exit code {summary.ExitCode}.");
                 return summary.ExitCode;
             }
@@ -262,6 +276,60 @@ Every other command logs in to Empower as export does, and takes:
                 log.Write($"Export Run FAILED: {e.GetType().Name}: {Core.Exporting.Exporter.OneLine(e.Message)}");
                 return 1;
             }
+        }
+
+        private static ExportSummary ExportInProcess(EmpowerLogin login, string output, RunLog log, IReadOnlyList<string> named, Core.Source.InjectionQuery query)
+        {
+            using var connection = new EmpowerConnection(login);
+            return new Exporter(new EmpowerSource(connection), output, log.Write, schemaErrors: log.SchemaErrorsPath)
+                .Run(named.Count == 0 ? null : named, query);
+        }
+
+        /// <summary>
+        /// Exports through as many workers, each a <c>session</c> process with its own login: the Toolkit allows one
+        /// session per process (ADR 0012).
+        /// </summary>
+        private static ExportSummary ExportInWorkers(
+            int sessions, Options options, string database, string output, RunLog log, IReadOnlyList<string> named, Core.Source.InjectionQuery query)
+        {
+            var arguments = new List<string> { "--database", database, "--output", output };
+            if (options.Optional("credential") is string credential)
+            {
+                arguments.AddRange(new[] { "--credential", credential });
+            }
+
+            var workers = Enumerable.Range(0, sessions)
+                .Select(_ => new WorkerSession(() => WorkerProcess.Start(arguments)))
+                .ToList();
+            try
+            {
+                return new Exporter(workers, log.Write, log.SchemaErrorsPath).Run(named.Count == 0 ? null : named, query);
+            }
+            finally
+            {
+                // Each worker logs off as it ends: all at once.
+                System.Threading.Tasks.Parallel.ForEach(workers, worker => worker.Dispose());
+            }
+        }
+
+        /// <summary>
+        /// A worker of an export with several sessions: serves one session, reading requests from its input and answering
+        /// on its output, until its input ends. Anything else written to the console goes to its error output.
+        /// </summary>
+        private static int Session(Options options)
+        {
+            var responses = new System.IO.StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false));
+            Console.SetOut(Console.Error);
+            var login = ReadLogin(options, Console.Error.WriteLine);
+            if (login == null)
+            {
+                return 1;
+            }
+
+            using var connection = new EmpowerConnection(login);
+            using var session = new SourceSession(new EmpowerSource(connection), options.Required("output"));
+            WorkerHost.Serve(session, new System.IO.StreamReader(Console.OpenStandardInput(), new System.Text.UTF8Encoding(false)), responses);
+            return 0;
         }
 
         private static string Describe(Core.Source.InjectionQuery query) => query switch
@@ -433,6 +501,13 @@ Every other command logs in to Empower as export does, and takes:
             DateTime.TryParseExact(Required(name), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var value)
                 ? value
                 : throw new UsageException($"--{name} must be a date, yyyy-MM-dd.");
+
+        public int? OptionalInt(string name) =>
+            Optional(name) is string text
+                ? int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
+                    ? value
+                    : throw new UsageException($"--{name} must be an integer.")
+                : (int?)null;
 
         public int RequiredInt(string name) =>
             int.TryParse(Required(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)

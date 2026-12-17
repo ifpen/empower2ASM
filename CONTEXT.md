@@ -132,5 +132,5 @@ A half-open range of instants, `[from, to)`, each given with its UTC offset, sel
 _Avoid_: Date range, period
 
 **Export Run**:
-One execution of the conversion over a selection of Injections (usually an Acquisition Window) across one or more Projects, writing one ASM Document per converted Injection. It succeeds only if every selected Injection converts; a failed Injection never stops the others.
+One execution of the conversion over a selection of Injections (usually an Acquisition Window) across one or more Projects, writing one ASM Document per converted Injection. It succeeds only if every selected Injection converts; a failed Injection never stops the others. It works through one or more Empower sessions at once (ADR 0012), and leaves as it is the ASM Document of an Injection unchanged since it was written (ADR 0013).
 _Avoid_: Job, batch, nightly

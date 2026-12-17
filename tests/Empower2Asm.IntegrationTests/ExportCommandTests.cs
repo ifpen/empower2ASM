@@ -58,6 +58,31 @@ namespace Empower2Asm.IntegrationTests
         }
 
         [EmpowerFact]
+        public void Two_sessions_write_what_one_writes_and_a_rerun_leaves_every_document_unchanged()
+        {
+            using var credential = new TemporaryCredential(Settings.User!, Settings.Password);
+            var window = new[] { "--project", Settings.Project!, "--from", Settings.Window.From, "--to", Settings.Window.To, "--credential", credential.Target };
+            Dictionary<string, byte[]> Documents() =>
+                Directory.GetFiles(Path.Combine(_folder, Settings.Project!), "*.json").ToDictionary(Path.GetFileName, File.ReadAllBytes);
+
+            var first = Export(window.Concat(new[] { "--sessions", "2" }).ToArray());
+            Assert.True(first.ExitCode == 0, first.Log);
+            var written = Documents();
+            Assert.NotEmpty(written);
+
+            var rerun = Export(window.Concat(new[] { "--sessions", "2" }).ToArray());
+            Assert.True(rerun.ExitCode == 0, rerun.Log);
+            Assert.Contains(rerun.Lines, l => l.EndsWith($" 0 converted (0 with warnings), {written.Count} unchanged, 0 Injection(s) failed, 0 Project(s) failed."));
+
+            Directory.Delete(Path.Combine(_folder, "state"), recursive: true);
+            var alone = Export(window);
+            Assert.True(alone.ExitCode == 0, alone.Log);
+            var again = Documents();
+            Assert.Equal(written.Keys.OrderBy(k => k), again.Keys.OrderBy(k => k));
+            Assert.All(written, document => Assert.Equal(document.Value, again[document.Key]));
+        }
+
+        [EmpowerFact]
         public void An_unknown_Project_fails_the_run_with_exit_code_1()
         {
             using var credential = new TemporaryCredential(Settings.User!, Settings.Password);
