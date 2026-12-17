@@ -1115,10 +1115,13 @@ namespace Empower2Asm.Core.Tests.Mapping
             Assert.Equal(
                 new[] { "DEMODB/Demo/1001/2001/3001" },
                 ProcessedData(Measurement(JsonDocument.Parse(json).RootElement)).Select(p => p.GetProperty("processed data identifier").GetString()));
-            Assert.Equal(2, warnings.Count);
-            Assert.All(warnings, w => Assert.Contains("DEMODB/Demo/1001", w));
-            Assert.Contains(warnings, w => w.Contains("Result 3003") && w.Contains("Channel 2002"));
-            Assert.Contains(warnings, w => w.Contains("Result 3004") && w.Contains("Channel 9999"));
+            Assert.Equal(
+                new[]
+                {
+                    "result-left-out result=3003 channel=2002 reason=auxiliary-channel",
+                    "result-left-out result=3004 channel=9999 reason=no-such-channel",
+                },
+                warnings);
             AsmSchema.AssertValid(json);
         }
 

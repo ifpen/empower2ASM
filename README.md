@@ -212,7 +212,11 @@ Empower gives every date as its own wall-clock time, followed by the abbreviatio
 
 ### Warnings
 
-An Injection is written even when something is left out of its document; a warning line in the log says what and why, and the final summary counts these Injections: `12 converted (3 with warnings), 0 Injection(s) failed, 0 Project(s) failed.` A Result processed from a Channel that has no Measurement (such as a pressure) is left out with a warning naming the Result and its Channel.
+An Injection is written even when something is left out of its document; a warning line in the log says what and why, in `key=value` form, and the final summary counts these Injections: `12 converted (3 with warnings), 40 unchanged, 0 Injection(s) failed, 0 Project(s) failed.` A Result processed from a Channel that has no Measurement is left out, with a warning naming the Result, its Channel and why: `auxiliary-channel` for an Auxiliary Channel such as a pressure, `no-such-channel` for a Channel the Injection doesn't have.
+
+```
+DB/Project/101 warning: result-left-out result=203 channel=105 reason=auxiliary-channel
+```
 
 Empower's Concentration is a Peak's Amount per µL injected. It is written, in the Amount's unit per µL (`µg/µL`, `nmol/µL`), when the Amount is a mass or an amount of substance (`kg`, `g`, `mg`, `µg`, `ng`, `pg`, `fg`, `mol`, `mmol`, `µmol`, `nmol`, `pmol`, `fmol`). A processing method calibrated in a concentration or a fraction (`g/L`, `%`) already gives the sample's concentration as its Amount: the Amount is written, and the Concentration has no meaning of its own. Peaks that Empower gives a Concentration but no Amount give one warning line per Result:
 
