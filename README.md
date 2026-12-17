@@ -228,14 +228,14 @@ DB/Project/101 warning: concentration-left-out result=202 reason=no-amount peaks
 
 `export` can run from Windows Task Scheduler on a machine that reaches the Empower raw data server's file service (WatersService, over DCOM: TCP 135 and the dynamic RPC ports, as Waters' firewall documentation lists). Where that port is blocked, every raw-data read waits out TCP connection timeouts, about 40 s each, before the data arrive another way, so one Injection can take minutes. Empower Configuration Manager's *Manage Raw Data Files › Test File Service* checks it.
 
-For example, an Export Run every day at 02:00, over an Acquisition Window of the last seven days across all Projects:
+For example, an Export Run every day at 02:00, over an Acquisition Window of the last seven days across all Projects, through 6 sessions:
 
 ```powershell
 schtasks /create /tn "empower2asm export" /sc daily /st 02:00 /ru <windows account> /rp `
-  /tr "C:\empower2asm\empower2asm.exe export --all-projects --from -7d --to 0d --output D:\asm --database MYDB.world"
+  /tr "C:\empower2asm\empower2asm.exe export --all-projects --from -7d --to 0d --output D:\asm --database MYDB.world --sessions 6"
 ```
 
-The task runs as the Windows account that holds the credential. `-7d` and `0d` are midnights in that machine's time zone, which decides only where a window starts and ends, not the times written. Successive Acquisition Windows overlap, so an Injection that failed in one Export Run is converted by a later one, and the consumer of the ASM Documents deduplicates on the injection identifier (see *Exporting again* under [Exporting](#exporting)). The exit code (Task Scheduler's *Last Run Result*) and `D:\asm\logs\`, which is never cleaned up automatically, show how each Export Run went.
+The task runs as the Windows account that holds the credential. Each day, only the Injections acquired or changed since the last Export Run are read and written again; the others are logged `unchanged`. `-7d` and `0d` are midnights in that machine's time zone, which decides only where a window starts and ends, not the times written. Successive Acquisition Windows overlap, so an Injection that failed in one Export Run is converted by a later one, and the consumer of the ASM Documents deduplicates on the injection identifier (see *Exporting again* under [Exporting](#exporting)). The exit code (Task Scheduler's *Last Run Result*) and `D:\asm\logs\`, which is never cleaned up automatically, show how each Export Run went.
 
 ## Integration tests
 
