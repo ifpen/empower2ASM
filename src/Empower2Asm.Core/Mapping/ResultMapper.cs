@@ -63,7 +63,7 @@ namespace Empower2Asm.Core.Mapping
                     methodIdentifier: Text(Field(result.OtherFields, "ProcessingMethodId")),
                     methodName: Text(result.ProcessingMethodName),
                     methodVersion: result.ProcessingMethodVersion?.ToString(CultureInfo.InvariantCulture)),
-                customInformationAggregateDocument: CustomInformation(result),
+                customInformationAggregateDocument: CustomInformation(sample, result),
                 calculatedDataAggregateDocument: CalculatedData(injection, sample, channel, identifier, result, peaks, groups, warn),
                 peakList: peaks.Count == 0
                     ? null
@@ -264,10 +264,11 @@ namespace Empower2Asm.Core.Mapping
         private static double Number(decimal value) => (double)(value / 1.0000000000000000000000000000m);
 
         // ASM has no slot for any of these, so they are said in custom information: that the Result is a Superseded
-        // Result, only when it is, as every flag there; its Calibration, whenever Empower gives one, Amounts or not; and,
-        // for a Result processed from a trace derived from its Channel (one wavelength of a PDA Channel, a Max Plot…),
-        // that trace as Empower describes it.
-        private static CustomInformationAggregateDocument? CustomInformation(Result result)
+        // Result, only when it is, as every flag there; its Calibration, whenever Empower gives one, Amounts or not; for a
+        // Result processed from a trace derived from its Channel (one wavelength of a PDA Channel, a Max Plot…), that
+        // trace as Empower describes it; and Empower's own dilution when the Sample Resolver's Dilution Factor replaces
+        // it with another, since the Amounts include Empower's.
+        private static CustomInformationAggregateDocument? CustomInformation(SampleInformation sample, Result result)
         {
             var derived = (Field(result.OtherFields, "ProcessedChannelType") ?? "").IndexOf("Derived", StringComparison.OrdinalIgnoreCase) >= 0;
             var documents = new List<CustomInformationDocument>();
@@ -290,6 +291,13 @@ namespace Empower2Asm.Core.Mapping
                 documents.Add(new CustomInformationDocument(
                     datumLabel: "processed channel description",
                     scalarStringDatum: trace));
+            }
+
+            if (sample.DilutionFactor is double resolved && result.Dilution is double reported && resolved != reported)
+            {
+                documents.Add(new CustomInformationDocument(
+                    datumLabel: "vendor dilution factor",
+                    scalarDoubleDatum: reported));
             }
 
             return documents.Count == 0 ? null : new CustomInformationAggregateDocument(documents);

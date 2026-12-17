@@ -82,8 +82,8 @@ namespace Empower2Asm.Core.Mapping
             var measured = new HashSet<int>(detectors.Select(c => c.ChannelId));
             foreach (var result in injection.Results.Where(r => !measured.Contains(r.ChannelId)))
             {
-                warn?.Invoke($"Injection {injection.Key}: Result {result.ResultId} is left out: its Channel {result.ChannelId} " +
-                    $"has no Measurement ({LeftOutBecause(injection, result.ChannelId)}).");
+                warn?.Invoke($"result-left-out result={result.ResultId.ToString(CultureInfo.InvariantCulture)} " +
+                    $"channel={result.ChannelId.ToString(CultureInfo.InvariantCulture)} reason={LeftOutBecause(injection, result.ChannelId)}");
             }
 
             var traces = auxiliary.Select(c => MapAuxiliaryChannel(injection.Key, c)).ToList();
@@ -254,11 +254,12 @@ namespace Empower2Asm.Core.Mapping
         private static NanometersQuantityValue? Nanometers(double? value) =>
             value is double v ? new NanometersQuantityValue(v, unit: NanometersQuantityValue.UnitEnum.Nm) : null;
 
+        // Why a Result's Channel has no Measurement, as a warning's reason.
         private static string LeftOutBecause(Injection injection, int channelId) =>
             injection.Channels.FirstOrDefault(c => c.ChannelId == channelId) switch
             {
-                null => "no such Channel in the Injection",
-                _ => "an Auxiliary Channel",
+                null => "no-such-channel",
+                _ => "auxiliary-channel",
             };
 
         // Empower marks a PDA Channel as 3D, and spectra can only come from one. A Channel with a 2D trace is never one,

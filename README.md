@@ -9,7 +9,7 @@ A project from [IFP Energies nouvelles][ifpen], a sibling of [GC2ASM][gc2asm].
 ## What it converts
 
 - **Channels:** UV/Vis absorbance, PDA (full spectra), evaporative light scattering and refractive index Channels, each as a Measurement; pressure, flow rate and solvent composition as Diagnostic Traces.
-- **Results:** every Result of each Channel, superseded ones included, with its Peaks, the Amounts Empower calculated (see [Getting the most out of the conversion](#getting-the-most-out-of-the-conversion)), and their Concentrations when the Amount is a mass or an amount of substance (see [Warnings](#warnings)). A Group's area, height and their percentages are calculated results citing its Peaks, never a peak ([ADR 0011](docs/adr/0011-a-group-is-written-as-calculated-data-citing-its-peaks.md)). Custom information gives each Result's calibration (`calibration identifier`), and flags the Results that are superseded (`superseded`) and the Peaks integrated by hand (`manually integrated`), each flag written only when true.
+- **Results:** every Result of each Channel, superseded ones included, with its Peaks, the Amounts Empower calculated (see [Getting the most out of the conversion](#getting-the-most-out-of-the-conversion)), and their Concentrations when the Amount is a mass or an amount of substance (see [Warnings](#warnings)). A Group's area, height and their percentages are calculated results citing its Peaks, never a peak ([ADR 0011](docs/adr/0011-a-group-is-written-as-calculated-data-citing-its-peaks.md)). Custom information gives each Result's calibration (`calibration identifier`), Empower's own dilution when a Sample Resolver's Dilution Factor replaces it with another (`vendor dilution factor`), and flags the Results that are superseded (`superseded`) and the Peaks integrated by hand (`manually integrated`), each flag written only when true.
 - **Tested with** Empower 3 Feature Release 5 Service Release 4 (build 3471). The machine running the converter needs an Empower client installed.
 - **Default rules:** `export` writes the Sample Name as Sample Identifier, each Result's own Empower dilution and Empower's peak names. [Site Extensions](#site-extensions) can change these from code today, and from `export` next.
 - **Nothing written wrong:** a value the converter can't interpret, such as an unknown unit, fails its Injection instead of being written. Ongoing work is tracked in the [issues](https://github.com/ifpen/empower2ASM/issues).
@@ -102,7 +102,7 @@ Implement `ISampleResolver`. It receives the whole Injection and returns a `Samp
 | `SampleIdentifier` (required) | `sample identifier` | the Injection fails |
 | `WrittenName` | `written name` | none is written, not even the Sample Name |
 | `BatchIdentifier` | `batch identifier` | none is written |
-| `DilutionFactor` | the `dilution factor` of every Processed Data, replacing Empower's, with data source the injection identifier and feature `sample resolver` | each Result keeps its own Empower dilution |
+| `DilutionFactor` | the `dilution factor` of every Processed Data, replacing Empower's, with data source the injection identifier and feature `sample resolver`; a Result whose own Empower dilution differs keeps it as `vendor dilution factor` in its custom information | each Result keeps its own Empower dilution |
 
 ```csharp
 public sealed class LotResolver : ISampleResolver
@@ -212,7 +212,11 @@ Empower gives every date as its own wall-clock time, followed by the abbreviatio
 
 ### Warnings
 
-An Injection is written even when something is left out of its document; a warning line in the log says what and why, and the final summary counts these Injections: `12 converted (3 with warnings), 0 Injection(s) failed, 0 Project(s) failed.` A Result processed from a Channel that has no Measurement (such as a pressure) is left out with a warning naming the Result and its Channel.
+An Injection is written even when something is left out of its document; a warning line in the log says what and why, in `key=value` form, and the final summary counts these Injections: `12 converted (3 with warnings), 40 unchanged, 0 Injection(s) failed, 0 Project(s) failed.` A Result processed from a Channel that has no Measurement is left out, with a warning naming the Result, its Channel and why: `auxiliary-channel` for an Auxiliary Channel such as a pressure, `no-such-channel` for a Channel the Injection doesn't have.
+
+```
+DB/Project/101 warning: result-left-out result=203 channel=105 reason=auxiliary-channel
+```
 
 Empower's Concentration is a Peak's Amount per µL injected. It is written, in the Amount's unit per µL (`µg/µL`, `nmol/µL`), when the Amount is a mass or an amount of substance (`kg`, `g`, `mg`, `µg`, `ng`, `pg`, `fg`, `mol`, `mmol`, `µmol`, `nmol`, `pmol`, `fmol`). A processing method calibrated in a concentration or a fraction (`g/L`, `%`) already gives the sample's concentration as its Amount: the Amount is written, and the Concentration has no meaning of its own. Peaks that Empower gives a Concentration but no Amount give one warning line per Result:
 
@@ -224,14 +228,14 @@ DB/Project/101 warning: concentration-left-out result=202 reason=no-amount peaks
 
 `export` can run from Windows Task Scheduler on a machine that reaches the Empower raw data server's file service (WatersService, over DCOM: TCP 135 and the dynamic RPC ports, as Waters' firewall documentation lists). Where that port is blocked, every raw-data read waits out TCP connection timeouts, about 40 s each, before the data arrive another way, so one Injection can take minutes. Empower Configuration Manager's *Manage Raw Data Files › Test File Service* checks it.
 
-For example, an Export Run every day at 02:00, over an Acquisition Window of the last seven days across all Projects:
+For example, an Export Run every day at 02:00, over an Acquisition Window of the last seven days across all Projects, through 6 sessions:
 
 ```powershell
 schtasks /create /tn "empower2asm export" /sc daily /st 02:00 /ru <windows account> /rp `
-  /tr "C:\empower2asm\empower2asm.exe export --all-projects --from -7d --to 0d --output D:\asm --database MYDB.world"
+  /tr "C:\empower2asm\empower2asm.exe export --all-projects --from -7d --to 0d --output D:\asm --database MYDB.world --sessions 6"
 ```
 
-The task runs as the Windows account that holds the credential. `-7d` and `0d` are midnights in that machine's time zone, which decides only where a window starts and ends, not the times written. Successive Acquisition Windows overlap, so an Injection that failed in one Export Run is converted by a later one, and the consumer of the ASM Documents deduplicates on the injection identifier (see *Exporting again* under [Exporting](#exporting)). The exit code (Task Scheduler's *Last Run Result*) and `D:\asm\logs\`, which is never cleaned up automatically, show how each Export Run went.
+The task runs as the Windows account that holds the credential. Each day, only the Injections acquired or changed since the last Export Run are read and written again; the others are logged `unchanged`. `-7d` and `0d` are midnights in that machine's time zone, which decides only where a window starts and ends, not the times written. Successive Acquisition Windows overlap, so an Injection that failed in one Export Run is converted by a later one, and the consumer of the ASM Documents deduplicates on the injection identifier (see *Exporting again* under [Exporting](#exporting)). The exit code (Task Scheduler's *Last Run Result*) and `D:\asm\logs\`, which is never cleaned up automatically, show how each Export Run went.
 
 ## Integration tests
 
