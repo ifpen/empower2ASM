@@ -9,7 +9,7 @@ A project from [IFP Energies nouvelles][ifpen], a sibling of [GC2ASM][gc2asm].
 ## What it converts
 
 - **Channels:** UV/Vis absorbance, PDA (full spectra), evaporative light scattering and refractive index Channels, each as a Measurement; pressure, flow rate and solvent composition as Diagnostic Traces.
-- **Results:** every Result of each Channel, superseded ones included, with its Peaks, the Amounts Empower calculated (see [Getting the most out of the conversion](#getting-the-most-out-of-the-conversion)), and their Concentrations when the Amount is a mass or an amount of substance (see [Warnings](#warnings)). A Group's area, height and their percentages are calculated results citing its Peaks, never a peak ([ADR 0011](docs/adr/0011-a-group-is-written-as-calculated-data-citing-its-peaks.md)). Custom information gives each Result's calibration (`calibration identifier`), and flags the Results that are superseded (`superseded`) and the Peaks integrated by hand (`manually integrated`), each flag written only when true.
+- **Results:** every Result of each Channel, superseded ones included, with its Peaks, the Amounts Empower calculated (see [Getting the most out of the conversion](#getting-the-most-out-of-the-conversion)), and their Concentrations when the Amount is a mass or an amount of substance (see [Warnings](#warnings)). A Group's area, height and their percentages are calculated results citing its Peaks, never a peak ([ADR 0011](docs/adr/0011-a-group-is-written-as-calculated-data-citing-its-peaks.md)). Custom information gives each Result's calibration (`calibration identifier`), Empower's own dilution when a Sample Resolver's Dilution Factor replaces it with another (`vendor dilution factor`), and flags the Results that are superseded (`superseded`) and the Peaks integrated by hand (`manually integrated`), each flag written only when true.
 - **Tested with** Empower 3 Feature Release 5 Service Release 4 (build 3471). The machine running the converter needs an Empower client installed.
 - **Default rules:** `export` writes the Sample Name as Sample Identifier, each Result's own Empower dilution and Empower's peak names. [Site Extensions](#site-extensions) can change these from code today, and from `export` next.
 - **Nothing written wrong:** a value the converter can't interpret, such as an unknown unit, fails its Injection instead of being written. Ongoing work is tracked in the [issues](https://github.com/ifpen/empower2ASM/issues).
@@ -102,7 +102,7 @@ Implement `ISampleResolver`. It receives the whole Injection and returns a `Samp
 | `SampleIdentifier` (required) | `sample identifier` | the Injection fails |
 | `WrittenName` | `written name` | none is written, not even the Sample Name |
 | `BatchIdentifier` | `batch identifier` | none is written |
-| `DilutionFactor` | the `dilution factor` of every Processed Data, replacing Empower's, with data source the injection identifier and feature `sample resolver` | each Result keeps its own Empower dilution |
+| `DilutionFactor` | the `dilution factor` of every Processed Data, replacing Empower's, with data source the injection identifier and feature `sample resolver`; a Result whose own Empower dilution differs keeps it as `vendor dilution factor` in its custom information | each Result keeps its own Empower dilution |
 
 ```csharp
 public sealed class LotResolver : ISampleResolver

@@ -107,7 +107,7 @@ The name the chromatography data system gave a Peak or a Group. Written in custo
 _Avoid_: Original name, Empower name
 
 **Dilution Factor**:
-The dilution applied to the sample before it was injected, written in every Processed Data. It is the Sample Resolver's value when it gives one, the same for every Result; otherwise each Result's own Empower dilution. The converter never applies it to any value; Empower has already applied its own dilution to every Amount and Concentration, and never a Sample Resolver's. A positive number.
+The dilution applied to the sample before it was injected, written in every Processed Data. It is the Sample Resolver's value when it gives one, the same for every Result; otherwise each Result's own Empower dilution. The converter never applies it to any value; Empower has already applied its own dilution to every Amount and Concentration, and never a Sample Resolver's. When the Sample Resolver's replaces a different Empower dilution, the Processed Data keeps Empower's as its vendor dilution factor: the Amounts include the vendor dilution factor, or the Dilution Factor when there is none. A positive number.
 _Avoid_: Dilution (unqualified)
 
 **Measurement**:

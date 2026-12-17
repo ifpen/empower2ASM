@@ -120,6 +120,37 @@ namespace Empower2Asm.Core.Tests.Mapping
             Assert.Equal("processed data", source.GetProperty("data source feature").GetString());
         }
 
+        [Fact]
+        public void A_resolved_Dilution_Factor_other_than_Empowers_keeps_Empowers_as_the_vendor_dilution_factor()
+        {
+            var demo = Snapshot.Load(Fixture);
+            var injection = demo with
+            {
+                Results = new[]
+                {
+                    demo.Results[0] with { Dilution = 4 },
+                    demo.Results[0] with { ResultId = 3002, Dilution = 10 },
+                    demo.Results[0] with { ResultId = 3003, Dilution = null },
+                },
+            };
+
+            var json = Map(injection, _ => new SampleInformation("S-0042") { DilutionFactor = 10 });
+
+            Assert.Equal(new double?[] { 4, null, null }, ProcessedData(json).Select(VendorDilutionFactor).ToArray());
+            AsmSchema.AssertValid(json);
+        }
+
+        [Fact]
+        public void Without_a_resolved_Dilution_Factor_no_vendor_dilution_factor_is_written()
+        {
+            var demo = Snapshot.Load(Fixture);
+            var injection = demo with { Results = new[] { demo.Results[0] with { Dilution = 4 } } };
+
+            var json = Map(injection, _ => new SampleInformation("S-0042"));
+
+            Assert.Null(VendorDilutionFactor(Assert.Single(ProcessedData(json))));
+        }
+
         [Theory]
         [InlineData(0)]
         [InlineData(-2)]
@@ -153,6 +184,14 @@ namespace Empower2Asm.Core.Tests.Mapping
                 .Where(c => c.GetProperty("calculated data name").GetString() == "dilution factor")
                 .Select(c => (JsonElement?)c)
                 .SingleOrDefault();
+
+        private static double? VendorDilutionFactor(JsonElement processedData) =>
+            processedData.TryGetProperty("custom information aggregate document", out var custom)
+                ? custom.GetProperty("custom information document").EnumerateArray()
+                    .Where(c => c.GetProperty("datum label").GetString() == "vendor dilution factor")
+                    .Select(c => (double?)c.GetProperty("scalar double datum").GetDouble())
+                    .SingleOrDefault()
+                : null;
 
         private static string Map(Injection injection, Func<Injection, SampleInformation> resolve) =>
             AsmJson.Serialize(InjectionMapper.Map(injection, new SiteExtension { SampleResolver = new FakeResolver(resolve) }));
